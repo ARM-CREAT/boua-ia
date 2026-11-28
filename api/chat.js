@@ -116,6 +116,10 @@ export async function verifyFirebaseIdToken(token, projectId = PROJECT_ID, nowSe
   return payload;
 }
 
+/* ---------------- Moteurs sans crédit (mémorisés 20 min pour ne pas les attendre) ---------------- */
+const deadEngines = new Map();
+const engineDead = (e) => (deadEngines.get(e) || 0) > Date.now();
+
 /* ---------------- Limite de débit (par instance) ---------------- */
 const hits = new Map();
 function rateLimited(uid, max = RATE_LIMIT_PER_MIN) {
@@ -350,16 +354,17 @@ export function parseNewsRss(xml, max = 8) {
 }
 
 export function searchKeywords(query) {
-  const STOP = /^(quand|quel|quelle|quels|quelles|qui|que|quoi|comment|pourquoi|où|est|sont|ce|c|qu|les|le|la|l|des|de|du|d|un|une|en|à|au|aux|et|ou|pour|sur|dans|me|moi|dis|donne|peux|tu|vous|est-ce|explique|explique-moi|expliquer|parle|parle-moi|raconte|résume|donne-moi|dis-moi|peux-tu|actuelle|actuel|actuels|actuelles|actuellement|aujourd'hui|aujourd’hui|maintenant|stp|svp|merci|bonjour|salut|nous|situation|cuándo|qué|quién|cómo|dónde|son|es|el|los|las|del|y|para|por|dime|explícame|actual|hoy|ahora|when|what|who|how|where|is|are|the|of|in|on|for|and|tell|explain|current|currently|latest|today|now|please|a|an)$/i;
-  const words = String(query || '').replace(/[?!¿¡.,;:«»"()]/g, ' ').split(/\s+/).filter((w) => w && !STOP.test(w));
+  const STOP = /^(quand|quel|quelle|quels|quelles|qui|que|quoi|comment|pourquoi|où|est|sont|ce|c|qu|les|le|la|l|des|de|du|d|un|une|en|à|au|aux|et|ou|pour|sur|dans|me|moi|dis|donne|peux|tu|vous|est-ce|explique|explique-moi|expliquer|parle|parle-moi|raconte|résume|donne-moi|dis-moi|peux-tu|actuelle|actuel|actuels|actuelles|actuellement|aujourd'hui|aujourd’hui|maintenant|stp|svp|merci|bonjour|salut|nous|situation|cuándo|qué|quién|cómo|dónde|son|es|el|los|las|del|y|para|por|dime|explícame|actual|hoy|ahora|when|what|who|how|where|is|are|the|of|in|on|for|and|tell|explain|current|currently|latest|today|now|please|a|an|pourquoi|ne|pas|n|arrive|arrives|arrivez|arrivent|donner|donnes|donnez|dire|dit|savoir|sais|connais|connaître|exacte|exact|exactement|précise|précisément|vraiment|réponds|répondre|trouve|trouver|cherche|chercher|ia|boua|pourrais|voudrais|veux|aimerais|sur|svp|stp)$/i;
+  const words = String(query || '').replace(/\b[ldjmnstc]['’]/gi, ' ').replace(/[?!¿¡.,;:«»"()]/g, ' ').split(/\s+/).filter((w) => w && !STOP.test(w));
   return (words.length ? words.join(' ') : String(query || '')).trim().slice(0, 150);
 }
 
 async function searchNews(query, lang) {
   const [hl, gl] = NEWS_LOCALES[lang] || NEWS_LOCALES.fr;
   // Mots-clés uniquement : « Quand sont les élections générales en Espagne ? » → « élections générales Espagne »
-  const STOP = /^(quand|quel|quelle|quels|quelles|qui|que|quoi|comment|pourquoi|où|est|sont|ce|c|qu|les|le|la|l|des|de|du|d|un|une|en|à|au|aux|et|ou|pour|sur|dans|me|moi|dis|donne|peux|tu|vous|est-ce|cuándo|cuando|qué|que|quién|cómo|dónde|son|es|el|los|las|del|de|y|en|para|por|me|dime|when|what|who|how|where|is|are|the|of|in|on|for|and|tell|me|a|an|explique|explique-moi|expliquer|explique-nous|parle|parle-moi|parlez|raconte|raconte-moi|résume|résume-moi|donne-moi|dis-moi|peux-tu|pouvez-vous|actuelle|actuel|actuels|actuelles|actuellement|aujourd'hui|aujourd’hui|maintenant|stp|svp|merci|bonjour|salut|nous|explícame|explica|háblame|actual|hoy|ahora|explain|current|currently|latest|today|now|please)$/i;
+  const STOP = /^(quand|quel|quelle|quels|quelles|qui|que|quoi|comment|pourquoi|où|est|sont|ce|c|qu|les|le|la|l|des|de|du|d|un|une|en|à|au|aux|et|ou|pour|sur|dans|me|moi|dis|donne|peux|tu|vous|est-ce|cuándo|cuando|qué|que|quién|cómo|dónde|son|es|el|los|las|del|de|y|en|para|por|me|dime|when|what|who|how|where|is|are|the|of|in|on|for|and|tell|me|a|an|explique|explique-moi|expliquer|explique-nous|parle|parle-moi|parlez|raconte|raconte-moi|résume|résume-moi|donne-moi|dis-moi|peux-tu|pouvez-vous|actuelle|actuel|actuels|actuelles|actuellement|aujourd'hui|aujourd’hui|maintenant|stp|svp|merci|bonjour|salut|nous|explícame|explica|háblame|actual|hoy|ahora|explain|current|currently|latest|today|now|please|pourquoi|ne|pas|n|arrive|arrives|arrivez|arrivent|donner|donnes|donnez|dire|dit|savoir|sais|connais|connaître|exacte|exact|exactement|précise|précisément|vraiment|réponds|répondre|trouve|trouver|cherche|chercher|ia|boua|pourrais|voudrais|veux|aimerais|sur|svp|stp)$/i;
   const words = String(query || '')
+    .replace(/\b[ldjmnstc]['’]/gi, ' ')
     .replace(/[?!¿¡.,;:«»"()]/g, ' ')
     .split(/\s+/)
     .filter((w) => w && !STOP.test(w));
@@ -373,7 +378,17 @@ async function searchNews(query, lang) {
       const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (BOUA Cloud)' }, signal: ctrl.signal });
       return res.ok ? parseNewsRss(await res.text()) : [];
     };
-    let out = await get(q);
+    // Les articles des 30 derniers jours passent en premier (évite qu'un vieil article donne une date dépassée)
+    const [recent, all] = await Promise.all([get(q + ' when:30d').catch(() => []), get(q).catch(() => [])]);
+    const seenT = new Set();
+    let out = [...recent, ...all].filter((r) => {
+      const k = (r.title || '').toLowerCase().slice(0, 80);
+      if (seenT.has(k)) return false;
+      seenT.add(k);
+      return true;
+    });
+    out.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    out = out.slice(0, 10);
     // Trop précis ? on réessaie avec les noms propres / mots principaux (« situation Mali » → « Mali »)
     if (!out.length && words.length > 1) {
       const proper = words.filter((w) => /^[A-ZÀ-Ý]/.test(w) && w.length > 2);
@@ -601,6 +616,7 @@ const REFERENCE_FACTS = [
   { re: /\b(mali|malien|bamako|go[iï]ta)\b/i, text: "Mali : dirigé par le général Assimi Goïta (président de la transition depuis 2021 ; mandat de 5 ans renouvelable accordé en 2025). Les partis politiques ont été dissous en mai 2025. La MINUSMA s'est retirée fin 2023 ; les forces françaises en 2022." },
   { re: /\b(burkina|ouagadougou|traor[ée])\b/i, text: "Burkina Faso : dirigé par le capitaine Ibrahim Traoré depuis septembre 2022." },
   { re: /\b(niger|niamey|tiani)\b/i, text: "Niger : dirigé par le général Abdourahamane Tiani depuis le coup d'État de juillet 2023." },
+  { re: /(espagne|españa|espana|spain|s[áa]nchez|feij[óo]o|cortes|congreso)/i, text: "Espagne : le 5 octobre 2026, Pedro Sánchez a dissous les Cortes et convoqué des élections générales ANTICIPÉES pour le dimanche 29 novembre 2026 (décret publié au BOE le 6 octobre 2026). L'ancienne échéance d'août 2027 n'est donc plus valable. Compare avec la date du jour : si le 29 novembre 2026 est passé, ces élections ont déjà eu lieu." },
   { re: /\b(fcfa|cfa|xof|xaf|franc cfa)\b/i, text: "Franc CFA : parité fixe 1 euro = 655,957 FCFA (XOF et XAF)." },
 ];
 export function referenceFacts(text) {
@@ -612,7 +628,7 @@ const SAFETY_SETTINGS = ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH'
 const NO_TOOLS_NOTE =
   "IMPORTANT : dans cette réponse tu n'as AUCUN outil ni aucune fonction à appeler (pas de recherche Google, pas de navigation). N'essaie jamais d'appeler un outil. Réponds directement en texte, en t'appuyant sur les résultats de recherche fournis dans la question s'il y en a ; sinon sur tes connaissances, en précisant brièvement qu'elles peuvent dater.";
 // Questions d'actualité détectées par le serveur (même si le site ne l'a pas signalé)
-const NEWSY_RE = /(actuel|actuelle|actuellement|aujourd.hui|en ce moment|r[ée]cent|derni[èe]res? (nouvelles|infos|informations)|actualit|news|situation (au|du|de la|en)|que se passe|qu.est-ce qui se passe|hoy|actualidad|[úu]ltimas noticias|latest|current|today)/i;
+const NEWSY_RE = /(actuel|actuelle|actuellement|aujourd.hui|en ce moment|r[ée]cent|derni[èe]res? (nouvelles|infos|informations)|actualit|news|situation (au|du|de la|en)|que se passe|qu.est-ce qui se passe|hoy|actualidad|[úu]ltimas noticias|latest|current|today|[ée]lections?|elecci[óo]n|elecciones|scrutin|r[ée]f[ée]rendum|vote|votaci[óo]n|prochaine?s?|pr[óo]xim[oa]s?|\bnext\b|upcoming|cette (semaine|ann[ée]e)|ce (mois|week)|qui (est|dirige|gouverne)|president actuel|pr[ée]sident (de|du|des)|premier ministre|primer ministro|prime minister|gouvernement|gobierno)/i;
 const BLOCK_RE = /SAFETY|PROHIBITED|BLOCKLIST|SPII|RECITATION|OTHER|LANGUAGE/;
 
 /* ---------------- DONNÉES EN TEMPS RÉEL (gratuites, sans clé) ---------------- */
@@ -793,7 +809,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 31, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 32, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1335,18 +1351,25 @@ export default async function handler(req) {
       // Question d'actualité sans résultats BOUA : la recherche Google de Gemini prend le relais
       const useGoogle = (wantWeb || newsy) && !realtimeHit && webResults.length < 3;
       if (!isImage) logEvent('preparation', `actualites=${webResults.length} tempsreel=${realtimeHit} google=${useGoogle} ${Date.now() - startedAt} ms`);
+      const triedGem = new Set();
       for (const engine of order) {
         /* ---------- Gemini : clés × modèles ---------- */
-        if (engine === 'gemini') {
+        if (engine === 'gemini' || engine === 'gemini-retry') {
+          const retryPass = engine === 'gemini-retry';
           let res = null;
           let model = '';
           let webUsed = false;
           let emptyTries = 0;
           let overloads = 0; // erreurs 503 / « trop lent » : Google surchargé
-          const hasBackup = !isImage && order.some((e) => e !== 'gemini');
+          // Moteurs de secours réellement utilisables (ceux sans crédit sont ignorés)
+          const hasBackup = !isImage && !retryPass && order.some((e) => e !== 'gemini' && e !== 'gemini-retry' && !engineDead(e));
+          // 2e passe : les modèles Gemini pas encore essayés, les « lite » (moins chargés) d'abord
+          const list = retryPass ? [...candidates.filter((m) => /lite/.test(m)), ...candidates.filter((m) => !/lite/.test(m))].filter((m) => !triedGem.has(m)) : candidates;
+          if (retryPass) logEvent('gemini-2e-passe', `${list.length} modèle(s) restant(s)`);
           outer: for (let k = 0; k < apiKeys.length; k++) {
-            for (const m of candidates) {
-              if (Date.now() - startedAt > 60000) break outer; // jamais plus d'une minute d'essais
+            for (const m of list) {
+              if (Date.now() - startedAt > (retryPass ? 75000 : 60000)) break outer; // limite de temps des essais
+              triedGem.add(m);
               try {
                 const g = useGoogle && !/lite/.test(m);
                 let r = await callOnce(apiKeys[k], m, g);
@@ -1426,7 +1449,9 @@ export default async function handler(req) {
                 if (r.status === 503 || r.status === 500 || r.status === 504) {
                   overloads++;
                   if (hasBackup && (overloads >= 2 || Date.now() - startedAt > 20000)) {
-                    logEvent('bascule', `Google surchargé (${overloads} échecs) → ${order.filter((e) => e !== 'gemini').join(', ')}`);
+                    logEvent('bascule', `Google surchargé (${overloads} échecs) → ${order.filter((e) => e !== 'gemini' && !engineDead(e)).join(', ')}`);
+                    // Si les moteurs de secours échouent aussi, on reviendra sur les autres modèles Gemini
+                    if (!order.includes('gemini-retry')) order.push('gemini-retry');
                     break outer;
                   }
                 }
@@ -1448,12 +1473,21 @@ export default async function handler(req) {
         /* ---------- ChatGPT / Claude / DeepSeek ---------- */
         const key = otherKeys[engine];
         let model = '';
+        if (engineDead(engine)) {
+          tried.push(`${ENGINE_LABELS[engine]} → crédit épuisé (ignoré)`);
+          continue;
+        }
         try {
           model = await resolveOtherModel(engine, key);
           const r = await callOtherEngine(engine, key, model, contents, system, { maxTokens: body.maxTokens });
           if (!r.ok) {
             lastMsg = (await readErr(r)) || `HTTP ${r.status}`;
-            tried.push(`${ENGINE_LABELS[engine]} ${model} → ${reasonOf(r.status, lastMsg)}`);
+            const why = reasonOf(r.status, lastMsg);
+            if (why === 'crédit épuisé' || why === 'clé refusée') {
+              deadEngines.set(engine, Date.now() + 20 * 60 * 1000);
+              logEvent('moteur-sans-credit', `${ENGINE_LABELS[engine]} → ${why} (ignoré 20 min)`);
+            }
+            tried.push(`${ENGINE_LABELS[engine]} ${model} → ${why}`);
             if (r.status === 404) delete otherModelCache[engine];
             continue;
           }
