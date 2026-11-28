@@ -809,7 +809,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 32, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 33, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1026,7 +1026,11 @@ export default async function handler(req) {
     const socialItems = social.flatMap((g) => g.items);
     logEvent('reseaux', socialPlatforms.length ? `${socialPlatforms.join(',')} « ${socialQuery} » → ${social.map((g) => g.platform + ':' + g.items.length).join(' ')}` : '');
     webResults = [...socialItems, ...news.slice(0, socialItems.length ? 4 : 8)];
-    const extra = [...web.filter((w) => w.snippet).slice(0, 5), ...wiki.slice(0, 1)];
+    // Wikipédia seulement si l'article parle vraiment du sujet (un mot important de la question dans son titre)
+    const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const qWords = norm(searchKeywords(userText)).split(/\s+/).filter((w) => w.length >= 4);
+    const wikiOk = wiki.filter((w) => qWords.some((q) => norm(w.title).includes(q.slice(0, Math.max(4, q.length - 2)))));
+    const extra = [...web.filter((w) => w.snippet).slice(0, 5), ...wikiOk.slice(0, 1)];
     for (const x of extra) if (!webResults.some((w) => w.uri === x.uri)) webResults.push(x);
     const facts = referenceFacts(userText);
     if ((webResults.length || facts.length || socialPlatforms.length) && lastUser) {
