@@ -19,6 +19,7 @@
  *   GEMINI_IMAGE_MODEL  (facultatif)  forcer un modèle d'image précis
  *   FIREBASE_PROJECT_ID (facultatif)  par défaut : boui-ia
  *   ALLOWED_ORIGINS     (facultatif)  domaines autorisés en plus, séparés par des virgules
+ *   BOUA_ADMIN_EMAILS   (facultatif)  e-mails administrateurs (virgules) : voient le solde DeepSeek et peuvent tester les moteurs dans ⚙️ Paramètres
  */
 
 export const config = { runtime: 'edge' };
@@ -809,7 +810,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 33, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 34, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -852,6 +853,67 @@ export default async function handler(req) {
     body = JSON.parse(raw);
   } catch (e) {
     return jsonError(400, 'Requête invalide', origin);
+  }
+
+  /* ---------- Paramètres : état des moteurs IA (aucune clé n'est jamais renvoyée) ---------- */
+  if (body.mode === 'engines-status') {
+    const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
+    const admins = env('BOUA_ADMIN_EMAILS').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const email = String(user.email || '').toLowerCase();
+    const isAdmin = Boolean(email && user.email_verified !== false && admins.includes(email));
+    const now = Date.now();
+    const mk = (id, configured, extra = {}) => ({ id, nom: ENGINE_LABELS[id], configure: configured, sansCredit: engineDead(id), ...extra });
+    const engines = [
+      mk('gemini', apiKeys.length > 0, { cles: apiKeys.length, modelesEcartes: [...badModels.entries()].filter(([, t]) => t > now).map(([n]) => n).slice(0, 6) }),
+      mk('claude', Boolean(otherKeys.claude)),
+      mk('openai', Boolean(otherKeys.openai)),
+      mk('deepseek', Boolean(otherKeys.deepseek)),
+    ];
+    const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
+    const out = { version: 34, isAdmin, adminConfigure: admins.length > 0, ordre: order, engines };
+    if (!isAdmin) return json(out);
+    // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
+    const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
+    const classify = (st, msg) => /credit|balance|quota|billing|insufficient|payment/i.test(msg) || st === 402 ? 'crédit épuisé' : st === 401 || st === 403 ? 'clé refusée' : st === 429 ? 'limite atteinte (réessayez)' : st >= 500 ? 'service surchargé' : `erreur ${st}`;
+    const ds = engines.find((e) => e.id === 'deepseek');
+    if (otherKeys.deepseek) {
+      try {
+        const r = await timedFetch('https://api.deepseek.com/user/balance', 8000, { headers: { Authorization: `Bearer ${otherKeys.deepseek}`, Accept: 'application/json' } });
+        if (r.ok) {
+          const j = await r.json();
+          ds.solde = (j.balance_infos || []).map((b) => `${b.total_balance} ${b.currency}`).join(' · ') || '0';
+          ds.disponible = Boolean(j.is_available);
+        } else ds.solde = classify(r.status, await errMsg(r));
+      } catch (e) { ds.solde = 'indisponible'; }
+    }
+    if (body.test && ENGINE_LABELS[body.test] && body.test !== 'free') {
+      const t = body.test;
+      const ping = [{ role: 'user', parts: [{ text: 'Réponds seulement : OK' }] }];
+      let res = { ok: false, detail: 'non configuré' };
+      try {
+        if (t === 'gemini' && apiKeys.length) {
+          const models = await resolveModels(apiKey);
+          const m = models.text.find((x) => /flash-lite/.test(x) && !isBad(x)) || models.text.find((x) => !isBad(x)) || models.text[0];
+          const r = await timedFetch(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, 15000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify({ contents: ping, generationConfig: { maxOutputTokens: 5 } }) });
+          res = r.ok ? { ok: true, detail: `répond (${m})` } : { ok: false, detail: classify(r.status, await errMsg(r)) };
+        } else if (t !== 'gemini' && otherKeys[t]) {
+          const model = await resolveOtherModel(t, otherKeys[t]);
+          const r = await callOtherEngine(t, otherKeys[t], model, ping, '', { timeoutMs: 15000, maxTokens: 5 });
+          if (r.ok) {
+            try { r.body?.cancel(); } catch (e) {}
+            res = { ok: true, detail: `répond (${model})` };
+            deadEngines.delete(t);
+          } else {
+            const msg = await errMsg(r);
+            res = { ok: false, detail: classify(r.status, msg) };
+            if (/crédit|clé refusée/.test(res.detail)) deadEngines.set(t, Date.now() + 20 * 60 * 1000);
+          }
+        }
+      } catch (e) { res = { ok: false, detail: 'trop lent / injoignable' }; }
+      out.test = { engine: t, ...res };
+      engines.find((e) => e.id === t).sansCredit = engineDead(t);
+    }
+    return json(out);
   }
 
   /* ---------- Transcription vocale (conversation vocale sur Android / navigateurs sans reconnaissance) ---------- */
