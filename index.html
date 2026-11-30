@@ -339,6 +339,15 @@
         </button>
 
         <button
+          id="btn-sidebar-params"
+          type="button"
+          class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-800/60 border border-zinc-700 text-zinc-100 hover:bg-zinc-800 transition"
+        >
+          <span class="shrink-0">⚙️</span>
+          <span class="truncate">Paramètres — Moteurs IA &amp; crédits</span>
+        </button>
+
+        <button
           id="btn-sidebar-install"
           type="button"
           class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 transition"
@@ -4186,6 +4195,105 @@ contenu complet du document
       if (/(code|site|app|application|programme|script|html|css|javascript|python|kotlin|analyse|analyser|compare|explique en détail|rapport|plan|stratégie|contrat|calcule|équation|traduis)/i.test(text)) return 'quality';
       return 'fast';
     }
+
+    /* ---------------- ⚙️ Paramètres : moteurs IA, état et recharge des crédits ---------------- */
+    const ENGINE_INFO = {
+      gemini: { icon: '✨', nom: 'Gemini (Google)', recharge: 'https://aistudio.google.com/usage', rechargeTxt: 'Quota / facturation', cle: 'https://aistudio.google.com/apikey', env: 'GEMINI_API_KEY' },
+      claude: { icon: '🟠', nom: 'Claude (Anthropic)', recharge: 'https://platform.claude.com/settings/billing', rechargeTxt: 'Recharger', cle: 'https://platform.claude.com/settings/keys', env: 'ANTHROPIC_API_KEY' },
+      openai: { icon: '🟢', nom: 'ChatGPT (OpenAI)', recharge: 'https://platform.openai.com/settings/organization/billing/overview', rechargeTxt: 'Recharger', cle: 'https://platform.openai.com/api-keys', env: 'OPENAI_API_KEY' },
+      deepseek: { icon: '🔵', nom: 'DeepSeek', recharge: 'https://platform.deepseek.com/top_up', rechargeTxt: 'Recharger', cle: 'https://platform.deepseek.com/api_keys', env: 'DEEPSEEK_API_KEY' },
+    };
+    function ensureEngineSettingsModal() {
+      let m = document.getElementById('engine-settings-modal');
+      if (m) return m;
+      m = document.createElement('div');
+      m.id = 'engine-settings-modal';
+      m.setAttribute('role', 'dialog');
+      m.setAttribute('aria-modal', 'true');
+      m.innerHTML = `<style>
+        #engine-settings-modal{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.45);padding:12px}
+        #engine-settings-modal.open{display:flex}
+        #engine-settings-modal .es-box{background:#fff;color:#0f172a;border-radius:18px;width:100%;max-width:560px;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:14px}
+        #engine-settings-modal .es-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid #e2e8f0;position:sticky;top:0;background:#fff}
+        #engine-settings-modal h2{font-size:17px;font-weight:700;margin:0}
+        #engine-settings-modal .es-x{border:0;background:#f1f5f9;border-radius:10px;width:34px;height:34px;font-size:18px;cursor:pointer;color:#334155}
+        #engine-settings-modal .es-body{padding:14px 18px 18px}
+        #engine-settings-modal .es-row{border:1px solid #e2e8f0;border-radius:14px;padding:12px;margin-bottom:10px}
+        #engine-settings-modal .es-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+        #engine-settings-modal .es-name{font-weight:700}
+        #engine-settings-modal .es-badge{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+        #engine-settings-modal .ok{background:#dcfce7;color:#166534}#engine-settings-modal .warn{background:#fef3c7;color:#92400e}#engine-settings-modal .off{background:#f1f5f9;color:#64748b}#engine-settings-modal .bad{background:#fee2e2;color:#991b1b}
+        #engine-settings-modal .es-info{font-size:12.5px;color:#475569;margin-top:6px}
+        #engine-settings-modal .es-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+        #engine-settings-modal .es-acts a,#engine-settings-modal .es-acts button{font-size:12.5px;font-weight:600;border-radius:10px;padding:6px 11px;text-decoration:none;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a}
+        #engine-settings-modal .es-acts .pri{background:#2563eb;border-color:#2563eb;color:#fff}
+        #engine-settings-modal .es-note{font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:6px;line-height:1.5}
+        #engine-settings-modal code{background:#eef2ff;color:#3730a3;border-radius:6px;padding:1px 5px;font-size:12px}
+      </style>
+      <div class="es-box">
+        <div class="es-head"><h2>⚙️ Paramètres — Moteurs IA</h2><button type="button" class="es-x" data-es-close aria-label="Fermer">✕</button></div>
+        <div class="es-body"><div id="es-list">Chargement…</div><div id="es-foot"></div></div>
+      </div>`;
+      document.body.appendChild(m);
+      m.addEventListener('click', (e) => {
+        if (e.target === m || e.target.closest('[data-es-close]')) m.classList.remove('open');
+        const t = e.target.closest('[data-es-test]');
+        if (t) loadEngineSettings(t.getAttribute('data-es-test'));
+        if (e.target.closest('[data-es-refresh]')) loadEngineSettings();
+      });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') m.classList.remove('open'); });
+      return m;
+    }
+    function engineStatusBadge(e) {
+      if (!e.configure) return '<span class="es-badge off">❌ Non ajouté</span>';
+      if (e.sansCredit || e.disponible === false) return '<span class="es-badge warn">⚠️ Sans crédit</span>';
+      return '<span class="es-badge ok">✅ Actif</span>';
+    }
+    async function loadEngineSettings(testEngine) {
+      const list = document.getElementById('es-list');
+      const foot = document.getElementById('es-foot');
+      if (!list) return;
+      if (testEngine) {
+        const b = list.querySelector(`[data-es-test="${testEngine}"]`);
+        if (b) { b.disabled = true; b.textContent = 'Test en cours…'; }
+      } else list.textContent = 'Chargement de l’état des moteurs…';
+      let d;
+      try {
+        const res = await bouaCloudFetch(testEngine ? { mode: 'engines-status', test: testEngine } : { mode: 'engines-status' });
+        d = await res.json();
+        if (!Array.isArray(d.engines)) throw new Error('Serveur pas encore mis à jour (version 34 requise).');
+      } catch (err) {
+        list.innerHTML = `<div class="es-note">⚠️ ${escapeHtml(err.message || 'Impossible de lire l’état des moteurs.')}</div>`;
+        return;
+      }
+      list.innerHTML = d.engines.map((e) => {
+        const info = ENGINE_INFO[e.id] || { icon: '🤖', nom: e.nom };
+        const rank = (d.ordre || []).indexOf(e.id);
+        const lines = [];
+        if (rank >= 0 && e.configure) lines.push(`Priorité : ${rank + 1}${rank === 0 ? ' (moteur principal)' : ' (secours)'}`);
+        if (e.id === 'gemini' && e.configure) lines.push(`${e.cles} clé(s) Google configurée(s)${e.modelesEcartes?.length ? ' · modèles en pause : ' + escapeHtml(e.modelesEcartes.join(', ')) : ''}`);
+        if (e.solde) lines.push(`Solde : <b>${escapeHtml(e.solde)}</b>${e.disponible === false ? ' — à recharger' : ''}`);
+        if (e.sansCredit) lines.push('Ce moteur a refusé une demande (crédit épuisé ou clé refusée). BOUA l’ignore 20 min puis réessaie.');
+        if (!e.configure) lines.push(`Pour l’ajouter : créez une clé, puis ajoutez-la dans Vercel sous le nom <code>${info.env}</code>.`);
+        if (d.test && d.test.engine === e.id) lines.push(`Test : ${d.test.ok ? '✅' : '❌'} ${escapeHtml(d.test.detail)}`);
+        const acts = [];
+        if (info.recharge) acts.push(`<a class="pri" href="${info.recharge}" target="_blank" rel="noopener">💳 ${info.rechargeTxt}</a>`);
+        if (info.cle) acts.push(`<a href="${info.cle}" target="_blank" rel="noopener">🔑 Clés API</a>`);
+        if (d.isAdmin && e.configure) acts.push(`<button type="button" data-es-test="${e.id}">🧪 Tester</button>`);
+        return `<div class="es-row" data-engine-row="${e.id}"><div class="es-top"><span class="es-name">${info.icon} ${escapeHtml(info.nom)}</span>${engineStatusBadge(e)}</div>${lines.length ? `<div class="es-info">${lines.join('<br>')}</div>` : ''}<div class="es-acts">${acts.join('')}</div></div>`;
+      }).join('');
+      foot.innerHTML = `<div class="es-acts"><button type="button" data-es-refresh>↻ Actualiser</button><a href="https://vercel.com/dashboard" target="_blank" rel="noopener">▲ Vercel : changer les clés</a></div>
+        <div class="es-note">💳 <b>Recharger un crédit</b> : appuyez sur « Recharger », payez sur le site du fournisseur, puis revenez ici et appuyez sur « Actualiser »${d.isAdmin ? ' ou « Tester »' : ''}. Le crédit est lié à la clé : rien à changer dans BOUA.<br>
+        🔒 Les clés restent secrètes dans Vercel (<b>Settings → Environment Variables</b>) et ne sont jamais affichées ici. Après avoir ajouté ou changé une clé : <b>Deployments → Redeploy</b>.<br>
+        ${d.isAdmin ? '👑 Vous êtes administrateur : solde DeepSeek et boutons « Tester » activés.' : d.adminConfigure ? '' : 'Pour voir le solde DeepSeek et tester les moteurs, ajoutez dans Vercel la variable <code>BOUA_ADMIN_EMAILS</code> avec votre e-mail de connexion, puis redéployez.'}</div>`;
+    }
+    function openEngineSettings() {
+      ensureEngineSettingsModal().classList.add('open');
+      loadEngineSettings();
+    }
+    document.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('#btn-sidebar-params')) openEngineSettings();
+    });
 
     async function bouaCloudFetch(body, signal) {
       if (!isProviderConfigured('boua')) {
