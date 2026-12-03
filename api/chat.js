@@ -19,6 +19,7 @@
  *   GEMINI_IMAGE_MODEL  (facultatif)  forcer un modèle d'image précis
  *   FIREBASE_PROJECT_ID (facultatif)  par défaut : boui-ia
  *   ALLOWED_ORIGINS     (facultatif)  domaines autorisés en plus, séparés par des virgules
+ *   BOUA_PLUGIN_SECRET  (conseillé)   phrase secrète longue qui chiffre les jetons des plugins (GitHub, Vercel…)
  *   BOUA_ADMIN_EMAILS   (facultatif)  e-mails administrateurs (virgules) : voient le solde DeepSeek et peuvent tester les moteurs dans ⚙️ Paramètres
  */
 
@@ -430,6 +431,228 @@ async function timedFetch(url, ms, init = {}) {
   }
 }
 
+/* =====================================================================================
+ * 🔌 PLUGINS : GitHub, Vercel, Supabase, Netlify
+ * - L'utilisateur crée un jeton sur le site du service et le colle UNE fois dans BOUA.
+ * - Le serveur le vérifie, puis le renvoie CHIFFRÉ (AES-GCM) et lié au compte BOUA :
+ *   le navigateur ne garde jamais le jeton en clair, et le paquet chiffré est inutilisable
+ *   par un autre compte. Clé de chiffrement : BOUA_PLUGIN_SECRET (sinon dérivée des clés serveur).
+ * - Toute action qui écrit (publier, déployer, SQL de modification) exige confirm:true.
+ * ===================================================================================== */
+const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify'];
+const bytesToB64 = (bytes) => { let s = ''; const a = new Uint8Array(bytes); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
+const b64ToBytes = (str) => { const t = String(str).replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/'); const s = atob(t + '='.repeat((4 - (t.length % 4)) % 4)); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
+const b64u = { enc: (bytes) => bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: b64ToBytes };
+const utf8ToB64 = (txt) => bytesToB64(new TextEncoder().encode(String(txt)));
+async function pluginKey() {
+  const secret = env('BOUA_PLUGIN_SECRET') || ('derive:' + (env('GEMINI_API_KEY') || env('GOOGLE_API_KEY') || env('FIREBASE_PROJECT_ID') || 'boua'));
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('boua-plugins-v1|' + secret));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function sealPlugin(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await pluginKey(), new TextEncoder().encode(JSON.stringify(obj)));
+  const out = new Uint8Array(12 + ct.byteLength); out.set(iv); out.set(new Uint8Array(ct), 12);
+  return b64u.enc(out);
+}
+async function openPlugin(blob) {
+  try {
+    const a = b64u.dec(blob);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: a.slice(0, 12) }, await pluginKey(), a.slice(12));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { return null; }
+}
+const cleanName = (s, def = 'boua-projet') => (String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || def);
+const cleanPath = (p) => String(p || '').replace(/\\/g, '/').split('/').filter((x) => x && x !== '.' && x !== '..').join('/').replace(/[<>:"|?*\x00-\x1f]/g, '').slice(0, 180);
+function cleanFiles(files) {
+  if (!Array.isArray(files) || !files.length) throw new Error('Aucun fichier à envoyer.');
+  if (files.length > 200) throw new Error('Trop de fichiers (200 maximum).');
+  const out = []; const seen = new Set(); let total = 0;
+  for (const f of files) {
+    const path = cleanPath(f.path);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    const content = typeof f.content === 'string' ? f.content : '';
+    total += content.length;
+    out.push({ path, content, base64: Boolean(f.base64) });
+  }
+  if (total > 3_500_000) throw new Error('Projet trop lourd pour un envoi direct (3,5 Mo maximum).');
+  if (!out.length) throw new Error('Aucun fichier valide.');
+  return out;
+}
+const fileB64 = (f) => (f.base64 ? f.content : utf8ToB64(f.content));
+
+async function apiCall(base, token, path, { method = 'GET', body, headers = {}, raw, ms = 20000, auth = 'Bearer' } = {}) {
+  const r = await timedFetch(base + path, ms, {
+    method,
+    headers: { Authorization: `${auth} ${token}`, Accept: 'application/json', 'User-Agent': 'BOUA-AI', ...(body && !raw ? { 'Content-Type': 'application/json' } : {}), ...headers },
+    body: raw || (body ? JSON.stringify(body) : undefined),
+  });
+  let data = null;
+  const txt = await r.text();
+  try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = txt; }
+  if (!r.ok) {
+    const msg = (data && (data.message || data.error?.message || data.error || data.msg)) || `erreur ${r.status}`;
+    const e = new Error(r.status === 401 ? 'Jeton refusé ou expiré : reconnectez le plugin.' : r.status === 403 ? `Accès refusé (droits du jeton insuffisants) : ${msg}` : String(typeof msg === 'string' ? msg : JSON.stringify(msg)).slice(0, 300));
+    e.status = r.status;
+    throw e;
+  }
+  return data;
+}
+const GH = (t, p, o) => apiCall('https://api.github.com', t, p, { ...o, headers: { 'X-GitHub-Api-Version': '2022-11-28', ...(o?.headers || {}) } });
+const VC = (t, p, o) => apiCall('https://api.vercel.com', t, p, o);
+const SB = (t, p, o) => apiCall('https://api.supabase.com', t, p, o);
+const NL = (t, p, o) => apiCall('https://api.netlify.com/api/v1', t, p, o);
+
+async function pluginWhoAmI(plugin, token) {
+  if (plugin === 'github') { const u = await GH(token, '/user'); return { account: u.login, name: u.name || u.login }; }
+  if (plugin === 'vercel') { const u = await VC(token, '/v2/user'); return { account: u.user?.username || u.user?.email || 'compte Vercel', name: u.user?.name || '' }; }
+  if (plugin === 'supabase') { const p = await SB(token, '/v1/projects'); return { account: `${(p || []).length} projet(s)`, name: '' }; }
+  if (plugin === 'netlify') { const u = await NL(token, '/user'); return { account: u.email || u.full_name || 'compte Netlify', name: u.full_name || '' }; }
+  throw new Error('Plugin inconnu.');
+}
+
+async function githubPublish(token, login, a) {
+  const repo = cleanName(a.repo);
+  const files = cleanFiles(a.files);
+  let info;
+  let created = false;
+  try { info = await GH(token, `/repos/${login}/${repo}`); } catch (e) {
+    if (e.status !== 404) throw e;
+    info = await GH(token, '/user/repos', { method: 'POST', body: { name: repo, private: a.private !== false, auto_init: true, description: String(a.description || 'Créé avec BOUA AI').slice(0, 300) } });
+    created = true;
+  }
+  const owner = info.owner?.login || login;
+  const branch = info.default_branch || 'main';
+  let ref = null;
+  for (let i = 0; i < 6 && !ref; i++) {
+    try { ref = await GH(token, `/repos/${owner}/${repo}/git/ref/heads/${branch}`); } catch (e) { if (e.status !== 404 && e.status !== 409) throw e; await new Promise((r) => setTimeout(r, 800)); }
+  }
+  if (!ref) throw new Error('Le dépôt est vide et GitHub ne l’a pas encore initialisé : réessayez dans quelques secondes.');
+  const parent = ref.object.sha;
+  const baseCommit = await GH(token, `/repos/${owner}/${repo}/git/commits/${parent}`);
+  const entries = [];
+  for (let i = 0; i < files.length; i += 6) {
+    const part = await Promise.all(files.slice(i, i + 6).map(async (f) => {
+      const b = await GH(token, `/repos/${owner}/${repo}/git/blobs`, { method: 'POST', body: { content: fileB64(f), encoding: 'base64' } });
+      return { path: f.path, mode: '100644', type: 'blob', sha: b.sha };
+    }));
+    entries.push(...part);
+  }
+  const tree = await GH(token, `/repos/${owner}/${repo}/git/trees`, { method: 'POST', body: { base_tree: baseCommit.tree.sha, tree: entries } });
+  const commit = await GH(token, `/repos/${owner}/${repo}/git/commits`, { method: 'POST', body: { message: String(a.message || 'Publication depuis BOUA AI').slice(0, 200), tree: tree.sha, parents: [parent] } });
+  await GH(token, `/repos/${owner}/${repo}/git/refs/heads/${branch}`, { method: 'PATCH', body: { sha: commit.sha } });
+  return { ok: true, created, repo: `${owner}/${repo}`, url: info.html_url || `https://github.com/${owner}/${repo}`, files: entries.length, message: `${created ? 'Dépôt créé' : 'Dépôt mis à jour'} : ${owner}/${repo} (${entries.length} fichier(s)).` };
+}
+
+async function vercelDeploy(token, a) {
+  const name = cleanName(a.name);
+  const files = cleanFiles(a.files);
+  const d = await VC(token, '/v13/deployments?skipAutoDetectionConfirmation=1', {
+    method: 'POST', ms: 45000,
+    body: { name, target: 'production', files: files.map((f) => ({ file: f.path, data: fileB64(f), encoding: 'base64' })), projectSettings: { framework: null } },
+  });
+  return { ok: true, id: d.id, state: d.readyState || d.status, url: d.url ? `https://${d.url}` : '', siteUrl: `https://${name}.vercel.app`, inspect: d.inspectorUrl || '', message: `Déploiement Vercel lancé pour « ${name} ».` };
+}
+
+async function netlifyDeploy(token, a) {
+  const name = cleanName(a.name);
+  if (!a.zip || typeof a.zip !== 'string') throw new Error('Archive ZIP manquante.');
+  const zip = b64ToBytes(a.zip);
+  if (zip.length > 3_500_000) throw new Error('Projet trop lourd (3,5 Mo maximum).');
+  const sites = await NL(token, `/sites?name=${encodeURIComponent(name)}&per_page=20`);
+  let site = (sites || []).find((s) => s.name === name);
+  if (!site) site = await NL(token, '/sites', { method: 'POST', body: { name } });
+  const dep = await NL(token, `/sites/${site.id}/deploys`, { method: 'POST', raw: zip, headers: { 'Content-Type': 'application/zip' }, ms: 45000 });
+  return { ok: true, id: dep.id, state: dep.state, url: site.ssl_url || site.url, admin: site.admin_url, message: `Site Netlify « ${site.name} » envoyé.` };
+}
+
+const SQL_READONLY = (q) => /^\s*(select|with|show|explain)\b/i.test(q) && !/\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|comment)\b/i.test(q);
+
+async function runPluginAction(plugin, token, account, action, a) {
+  const needConfirm = () => { if (a.confirm !== true) { const e = new Error('Confirmation requise.'); e.status = 428; throw e; } };
+  if (plugin === 'github') {
+    if (action === 'repos') {
+      const r = await GH(token, '/user/repos?sort=updated&per_page=30');
+      return { ok: true, items: r.map((x) => ({ name: x.full_name, url: x.html_url, private: x.private, updated: x.updated_at, description: x.description || '' })) };
+    }
+    if (action === 'read') {
+      const repo = String(a.repo || '').replace(/[^A-Za-z0-9._/-]/g, '').slice(0, 140);
+      const path = cleanPath(a.path).split('/').map(encodeURIComponent).join('/');
+      const f = await GH(token, `/repos/${repo.includes('/') ? repo : account + '/' + repo}/contents/${path}`);
+      if (Array.isArray(f)) return { ok: true, items: f.map((x) => ({ name: x.path, type: x.type, url: x.html_url })) };
+      const txt = f.encoding === 'base64' ? new TextDecoder().decode(b64ToBytes(f.content)) : '';
+      return { ok: true, path: f.path, url: f.html_url, content: txt.slice(0, 200000) };
+    }
+    if (action === 'publish') { needConfirm(); return githubPublish(token, account, a); }
+  }
+  if (plugin === 'vercel') {
+    if (action === 'projects') {
+      const r = await VC(token, '/v9/projects?limit=30');
+      return { ok: true, items: (r.projects || []).map((p) => ({ name: p.name, url: `https://${p.name}.vercel.app`, updated: p.updatedAt ? new Date(p.updatedAt).toISOString() : '', framework: p.framework || '' })) };
+    }
+    if (action === 'deployments') {
+      const r = await VC(token, '/v6/deployments?limit=15');
+      return { ok: true, items: (r.deployments || []).map((d) => ({ name: d.name, url: `https://${d.url}`, state: d.state || d.readyState, created: d.created ? new Date(d.created).toISOString() : '' })) };
+    }
+    if (action === 'status') {
+      const d = await VC(token, `/v13/deployments/${encodeURIComponent(String(a.id || ''))}`);
+      return { ok: true, state: d.readyState || d.status, url: d.url ? `https://${d.url}` : '', aliases: d.alias || [], error: d.errorMessage || '' };
+    }
+    if (action === 'deploy') { needConfirm(); return vercelDeploy(token, a); }
+  }
+  if (plugin === 'supabase') {
+    if (action === 'projects') {
+      const r = await SB(token, '/v1/projects');
+      return { ok: true, items: (r || []).map((p) => ({ name: p.name, ref: p.id || p.ref, region: p.region, state: p.status, url: `https://supabase.com/dashboard/project/${p.id || p.ref}` })) };
+    }
+    if (action === 'sql') {
+      const ref = String(a.ref || '').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+      const query = String(a.query || '').slice(0, 20000);
+      if (!ref || !query.trim()) throw new Error('Projet ou requête SQL manquant.');
+      if (!SQL_READONLY(query)) needConfirm();
+      const rows = await SB(token, `/v1/projects/${ref}/database/query`, { method: 'POST', body: { query }, ms: 30000 });
+      return { ok: true, readonly: SQL_READONLY(query), rows: Array.isArray(rows) ? rows.slice(0, 200) : rows };
+    }
+    if (action === 'keys') {
+      const ref = String(a.ref || '').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+      const keys = await SB(token, `/v1/projects/${ref}/api-keys`);
+      const anon = (keys || []).find((k) => k.name === 'anon' || k.type === 'publishable');
+      return { ok: true, url: `https://${ref}.supabase.co`, anonKey: anon?.api_key || '', note: 'Seule la clé publique (anon) est renvoyée ; la clé service_role reste dans Supabase.' };
+    }
+  }
+  if (plugin === 'netlify') {
+    if (action === 'sites') {
+      const r = await NL(token, '/sites?per_page=30');
+      return { ok: true, items: (r || []).map((s) => ({ name: s.name, url: s.ssl_url || s.url, updated: s.updated_at || '' })) };
+    }
+    if (action === 'deploy') { needConfirm(); return netlifyDeploy(token, a); }
+  }
+  throw new Error('Action inconnue pour ce plugin.');
+}
+
+async function handlePluginMode(body, user, isGuest, origin) {
+  const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
+  if (isGuest) return json({ ok: false, error: 'Connectez-vous avec un compte (Google ou e-mail) pour utiliser les plugins.' }, 403);
+  const plugin = String(body.plugin || '');
+  if (!PLUGIN_IDS.includes(plugin)) return json({ ok: false, error: 'Plugin inconnu.' }, 400);
+  try {
+    if (body.mode === 'plugin-connect') {
+      const token = String(body.token || '').trim();
+      if (token.length < 10 || token.length > 400 || /\s/.test(token)) return json({ ok: false, error: 'Jeton invalide : copiez-le en entier, sans espace.' }, 400);
+      const who = await pluginWhoAmI(plugin, token);
+      const blob = await sealPlugin({ p: plugin, t: token, u: user.sub, a: who.account, at: Date.now() });
+      return json({ ok: true, plugin, account: who.account, name: who.name, blob });
+    }
+    const sealed = await openPlugin(body.blob);
+    if (!sealed || sealed.p !== plugin || sealed.u !== user.sub) return json({ ok: false, error: 'Connexion du plugin invalide pour ce compte : reconnectez-le.', reconnect: true }, 401);
+    const res = await runPluginAction(plugin, sealed.t, sealed.a, String(body.action || ''), body.args || {});
+    return json({ plugin, ...res });
+  } catch (e) {
+    return json({ ok: false, error: e.message || 'Erreur du plugin.', needConfirm: e.status === 428, reconnect: e.status === 401 }, e.status === 428 ? 428 : e.status === 401 ? 401 : 502);
+  }
+}
+
 async function searchWeb(query, lang) {
   try {
     const kl = { fr: 'fr-fr', es: 'es-es', en: 'us-en', ar: 'xa-ar' }[lang] || 'fr-fr';
@@ -810,7 +1033,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 34, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 35, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -855,6 +1078,9 @@ export default async function handler(req) {
     return jsonError(400, 'Requête invalide', origin);
   }
 
+  /* ---------- 🔌 Plugins (GitHub, Vercel, Supabase, Netlify) ---------- */
+  if (body.mode === 'plugin-connect' || body.mode === 'plugin-action') return handlePluginMode(body, user, isGuest, origin);
+
   /* ---------- Paramètres : état des moteurs IA (aucune clé n'est jamais renvoyée) ---------- */
   if (body.mode === 'engines-status') {
     const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
@@ -870,7 +1096,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 34, isAdmin, adminConfigure: admins.length > 0, ordre: order, engines };
+    const out = { version: 35, isAdmin, adminConfigure: admins.length > 0, ordre: order, engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
