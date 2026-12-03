@@ -344,7 +344,7 @@
           class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-800/60 border border-zinc-700 text-zinc-100 hover:bg-zinc-800 transition"
         >
           <span class="shrink-0">⚙️</span>
-          <span class="truncate">Paramètres — Moteurs IA &amp; crédits</span>
+          <span class="truncate">Paramètres — Moteurs IA, crédits &amp; plugins</span>
         </button>
 
         <button
@@ -656,6 +656,10 @@
 
               <button id="btn-studio-deploy-guide" type="button" title="Guide de déploiement GitHub / Vercel / Firebase" class="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 hover:bg-cyan-500/25 text-xs font-semibold transition">
                 <span>🚀 Déployer</span>
+              </button>
+
+              <button id="btn-studio-publish" type="button" title="Publier sur GitHub, Vercel ou Netlify" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+                <span>🚀 Publier</span>
               </button>
 
               <button id="btn-download-zip" type="button" title="Télécharger tous les fichiers prêts à déployer (.ZIP)" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
@@ -4229,10 +4233,31 @@ contenu complet du document
         #engine-settings-modal .es-acts .pri{background:#2563eb;border-color:#2563eb;color:#fff}
         #engine-settings-modal .es-note{font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:6px;line-height:1.5}
         #engine-settings-modal code{background:#eef2ff;color:#3730a3;border-radius:6px;padding:1px 5px;font-size:12px}
+        .bm-overlay{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.45);padding:12px}
+        .bm-overlay.open{display:flex}
+        .bm-box{background:#fff;color:#0f172a;border-radius:18px;width:100%;max-width:560px;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:14px}
+        .bm-box .es-head,#engine-settings-modal .es-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid #e2e8f0;position:sticky;top:0;background:#fff;z-index:1}
+        .bm-box h2{font-size:17px;font-weight:700;margin:0}
+        .bm-box .es-x{border:0;background:#f1f5f9;border-radius:10px;width:34px;height:34px;font-size:18px;cursor:pointer;color:#334155}
+        .bm-box .es-body{padding:14px 18px 18px}
+        .bm-box .es-info,#engine-settings-modal .pl-out .es-info{font-size:12.5px;color:#475569;margin-top:6px}
+        .bm-box .es-note{font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:8px;line-height:1.55}
+        .bm-box .es-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+        .bm-box .es-acts button{font-size:12.5px;font-weight:600;border-radius:10px;padding:7px 12px;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a}
+        .bm-box .es-acts .pri{background:#2563eb;border-color:#2563eb;color:#fff}
+        .bm-box a,#engine-settings-modal .es-info a,#engine-settings-modal .pl-list a{color:#2563eb}
+        #engine-settings-modal .pl-h{font-size:15px;font-weight:700;margin:18px 0 8px}
+        .pl-input{flex:1;min-width:180px;border:1px solid #cbd5e1;border-radius:10px;padding:7px 10px;font-size:13px;color:#0f172a;background:#fff}
+        .pl-lab{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:600;color:#334155;margin:12px 0 6px}
+        .pl-check{display:flex;align-items:center;gap:8px;font-size:13.5px;margin:7px 0}
+        .pl-check small{color:#64748b}
+        .pl-list{margin:8px 0 0 18px;font-size:12.5px;list-style:disc}
+        .pl-pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:10px;font-size:11.5px;max-height:240px;overflow:auto;margin-top:8px}
+        .pl-form{margin-top:6px}
       </style>
       <div class="es-box">
-        <div class="es-head"><h2>⚙️ Paramètres — Moteurs IA</h2><button type="button" class="es-x" data-es-close aria-label="Fermer">✕</button></div>
-        <div class="es-body"><div id="es-list">Chargement…</div><div id="es-foot"></div></div>
+        <div class="es-head"><h2>⚙️ Paramètres — Moteurs IA &amp; Plugins</h2><button type="button" class="es-x" data-es-close aria-label="Fermer">✕</button></div>
+        <div class="es-body"><div id="es-list">Chargement…</div><div id="es-foot"></div><div id="es-plugins"></div></div>
       </div>`;
       document.body.appendChild(m);
       m.addEventListener('click', (e) => {
@@ -4240,6 +4265,7 @@ contenu complet du document
         const t = e.target.closest('[data-es-test]');
         if (t) loadEngineSettings(t.getAttribute('data-es-test'));
         if (e.target.closest('[data-es-refresh]')) loadEngineSettings();
+        handlePluginsClick(e);
       });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') m.classList.remove('open'); });
       return m;
@@ -4287,13 +4313,264 @@ contenu complet du document
         🔒 Les clés restent secrètes dans Vercel (<b>Settings → Environment Variables</b>) et ne sont jamais affichées ici. Après avoir ajouté ou changé une clé : <b>Deployments → Redeploy</b>.<br>
         ${d.isAdmin ? '👑 Vous êtes administrateur : solde DeepSeek et boutons « Tester » activés.' : d.adminConfigure ? '' : 'Pour voir le solde DeepSeek et tester les moteurs, ajoutez dans Vercel la variable <code>BOUA_ADMIN_EMAILS</code> avec votre e-mail de connexion, puis redéployez.'}</div>`;
     }
-    function openEngineSettings() {
-      ensureEngineSettingsModal().classList.add('open');
+    function openEngineSettings(section) {
+      const m = ensureEngineSettingsModal();
+      m.classList.add('open');
+      renderPluginsSection();
       loadEngineSettings();
+      if (section === 'plugins') setTimeout(() => document.getElementById('es-plugins')?.scrollIntoView({ block: 'start' }), 60);
     }
     document.addEventListener('click', (e) => {
       if (e.target.closest && e.target.closest('#btn-sidebar-params')) openEngineSettings();
+      if (e.target.closest && e.target.closest('#btn-studio-publish')) openPublishDialog();
     });
+
+    /* ---------------- 🔌 PLUGINS : GitHub, Vercel, Supabase, Netlify ---------------- */
+    // Le jeton est envoyé UNE fois au serveur BOUA, qui le vérifie et renvoie un paquet chiffré
+    // (lié à votre compte). Seul ce paquet est gardé sur l'appareil — jamais le jeton en clair.
+    const PLUGINS = {
+      github: { icon: '🐙', nom: 'GitHub', desc: 'Créer des dépôts et y envoyer les sites et applications créés par BOUA.', tokenUrl: 'https://github.com/settings/tokens/new?scopes=repo&description=BOUA%20AI', tokenHelp: 'Cochez « repo », choisissez une durée, puis « Generate token ».', actions: [['repos', '📂 Mes dépôts']] },
+      vercel: { icon: '▲', nom: 'Vercel', desc: 'Mettre un site en ligne en un clic et suivre les déploiements.', tokenUrl: 'https://vercel.com/account/settings/tokens', tokenHelp: 'Bouton « Create », nom « BOUA AI », portée : votre compte.', actions: [['projects', '📦 Mes projets'], ['deployments', '🕒 Déploiements']] },
+      supabase: { icon: '🟩', nom: 'Supabase', desc: 'Bases de données : voir vos projets, lancer des requêtes SQL, récupérer l’URL et la clé publique.', tokenUrl: 'https://supabase.com/dashboard/account/tokens', tokenHelp: 'Bouton « Generate new token », nom « BOUA AI ».', actions: [['projects', '🗄 Mes projets'], ['sql', '🧮 Requête SQL'], ['keys', '🔑 URL + clé publique']] },
+      netlify: { icon: '◆', nom: 'Netlify', desc: 'Autre hébergeur gratuit : publier un site en un clic.', tokenUrl: 'https://app.netlify.com/user/applications#personal-access-tokens', tokenHelp: 'Section « Personal access tokens » → « New access token ».', actions: [['sites', '🌐 Mes sites']] },
+      firebase: { icon: '🔥', nom: 'Firebase', desc: 'Bientôt : créer les bases Firestore et l’authentification de vos applications.', soon: true },
+      drive: { icon: '📁', nom: 'Google Drive', desc: 'Bientôt : enregistrer et ouvrir vos fichiers.', soon: true },
+    };
+    const PLUGIN_STORE = 'boua-plugins-v1';
+    function pluginStore() { try { return JSON.parse(localStorage.getItem(PLUGIN_STORE) || '{}') || {}; } catch (e) { return {}; } }
+    function pluginSave(all) { try { localStorage.setItem(PLUGIN_STORE, JSON.stringify(all)); } catch (e) {} }
+    function pluginGet(id) { const p = pluginStore()[id]; return p && p.uid === (cloud.user?.uid || '') ? p : null; }
+    async function pluginCall(body) {
+      if (!cloud.user || cloud.user.isAnonymous) throw new Error('Connectez-vous à un compte BOUA pour utiliser les plugins.');
+      const token = await cloud.user.getIdToken();
+      const res = await fetch(bouaCloudUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+      let d = {};
+      try { d = await res.json(); } catch (e) { d = { ok: false, error: 'Réponse illisible du serveur.' }; }
+      if (d.reconnect && body.plugin) { const all = pluginStore(); delete all[body.plugin]; pluginSave(all); }
+      if (!res.ok || d.ok === false) {
+        const msg = typeof d.error === 'string' ? d.error : d.error?.message || (res.status === 404 ? 'Serveur BOUA pas encore mis à jour (version 35 requise).' : `Erreur ${res.status}`);
+        const e = new Error(msg); e.needConfirm = d.needConfirm; throw e;
+      }
+      return d;
+    }
+    async function pluginAction(id, action, args = {}) {
+      const p = pluginGet(id);
+      if (!p) throw new Error(`Connectez d’abord ${PLUGINS[id].nom} dans ⚙️ Paramètres → Plugins.`);
+      return pluginCall({ mode: 'plugin-action', plugin: id, blob: p.blob, action, args });
+    }
+    function pluginResultHtml(d) {
+      if (Array.isArray(d.items)) {
+        if (!d.items.length) return '<div class="es-info">Aucun élément.</div>';
+        return '<ul class="pl-list">' + d.items.map((x) => `<li>${x.url ? `<a href="${escapeHtml(x.url)}" target="_blank" rel="noopener">${escapeHtml(x.name)}</a>` : escapeHtml(x.name)}${x.ref ? ` <code>${escapeHtml(x.ref)}</code>` : ''}${x.private ? ' 🔒' : ''}${x.state ? ` · ${escapeHtml(String(x.state))}` : ''}</li>`).join('') + '</ul>';
+      }
+      if (d.rows) return `<pre class="pl-pre">${escapeHtml(JSON.stringify(d.rows, null, 2)).slice(0, 8000)}</pre>`;
+      if (d.anonKey !== undefined) return `<div class="es-info">URL : <code>${escapeHtml(d.url)}</code><br>Clé publique (anon) : <code style="word-break:break-all">${escapeHtml(d.anonKey || '—')}</code><br>${escapeHtml(d.note || '')}</div>`;
+      return `<div class="es-info">${escapeHtml(d.message || 'Fait.')}</div>`;
+    }
+    function renderPluginsSection() {
+      const box = document.getElementById('es-plugins');
+      if (!box) return;
+      const guest = !cloud.user || cloud.user.isAnonymous;
+      box.innerHTML = `<h3 class="pl-h">🔌 Plugins</h3>
+        <div class="es-note" style="margin:0 0 10px">Branchez vos comptes pour que BOUA crée, publie et gère vos projets. ${guest ? '<b>Connectez-vous à un compte BOUA pour activer les plugins.</b>' : 'Le jeton est vérifié puis gardé <b>chiffré</b> sur cet appareil ; vous pouvez le révoquer à tout moment sur le site du service.'}</div>` +
+        Object.entries(PLUGINS).map(([id, P]) => {
+          const c = P.soon ? null : pluginGet(id);
+          const badge = P.soon ? '<span class="es-badge off">Bientôt</span>' : c ? `<span class="es-badge ok">✅ ${escapeHtml(c.account || 'Connecté')}</span>` : '<span class="es-badge off">Non connecté</span>';
+          let acts = '';
+          if (!P.soon && !guest) {
+            acts = c
+              ? P.actions.map(([a, l]) => `<button type="button" data-pl-act="${id}:${a}">${l}</button>`).join('') + `<button type="button" data-pl-off="${id}">Déconnecter</button>`
+              : `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
+          }
+          return `<div class="es-row" data-plugin-row="${id}"><div class="es-top"><span class="es-name">${P.icon} ${P.nom}</span>${badge}</div><div class="es-info">${P.desc}</div>
+            <div class="es-acts">${acts}</div>
+            <div class="pl-form" data-pl-form="${id}" hidden>
+              <div class="es-info">1. <a href="${P.tokenUrl || '#'}" target="_blank" rel="noopener">Créer un jeton ${P.nom} ↗</a> — ${P.tokenHelp || ''}<br>2. Copiez le jeton et collez-le ici :</div>
+              <div class="es-acts"><input type="password" autocomplete="off" spellcheck="false" placeholder="Jeton ${P.nom}" data-pl-token="${id}" class="pl-input"><button type="button" class="pri" data-pl-connect="${id}">Connecter</button></div>
+            </div>
+            <div class="pl-out" data-pl-out="${id}"></div></div>`;
+        }).join('');
+    }
+    async function handlePluginsClick(e) {
+      const open = e.target.closest('[data-pl-open]');
+      if (open) { const f = document.querySelector(`[data-pl-form="${open.dataset.plOpen}"]`); if (f) f.hidden = !f.hidden; return; }
+      const off = e.target.closest('[data-pl-off]');
+      if (off) { const all = pluginStore(); delete all[off.dataset.plOff]; pluginSave(all); renderPluginsSection(); showToast(`${PLUGINS[off.dataset.plOff].nom} déconnecté de cet appareil. Pensez à révoquer le jeton sur le site du service.`, 'info'); return; }
+      const con = e.target.closest('[data-pl-connect]');
+      if (con) {
+        const id = con.dataset.plConnect;
+        const input = document.querySelector(`[data-pl-token="${id}"]`);
+        const token = (input?.value || '').trim();
+        const out = document.querySelector(`[data-pl-out="${id}"]`);
+        if (!token) { out.innerHTML = '<div class="es-info">Collez d’abord le jeton.</div>'; return; }
+        con.disabled = true; con.textContent = 'Vérification…';
+        try {
+          const d = await pluginCall({ mode: 'plugin-connect', plugin: id, token });
+          const all = pluginStore();
+          all[id] = { blob: d.blob, account: d.account, uid: cloud.user?.uid || '', at: Date.now() };
+          pluginSave(all);
+          if (input) input.value = '';
+          renderPluginsSection();
+          showToast(`${PLUGINS[id].nom} connecté (${d.account}) ✅`, 'success');
+        } catch (err) {
+          con.disabled = false; con.textContent = 'Connecter';
+          out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`;
+        }
+        return;
+      }
+      const act = e.target.closest('[data-pl-act]');
+      if (act) {
+        const [id, a] = act.dataset.plAct.split(':');
+        const out = document.querySelector(`[data-pl-out="${id}"]`);
+        let args = {};
+        if (id === 'supabase' && (a === 'sql' || a === 'keys')) {
+          const ref = prompt('Identifiant du projet Supabase (ex. abcdefghijkl — bouton « Mes projets ») :', localStorage.getItem('boua-sb-ref') || '');
+          if (!ref) return;
+          try { localStorage.setItem('boua-sb-ref', ref.trim()); } catch (er) {}
+          args.ref = ref.trim();
+          if (a === 'sql') {
+            const q = prompt('Requête SQL :', 'select table_name from information_schema.tables where table_schema = \'public\';');
+            if (!q) return;
+            args.query = q;
+          }
+        }
+        out.innerHTML = '<div class="es-info">⏳ En cours…</div>';
+        try {
+          let d;
+          try { d = await pluginAction(id, a, args); } catch (err) {
+            if (!err.needConfirm) throw err;
+            if (!confirm(`⚠️ Cette requête SQL va MODIFIER la base Supabase « ${args.ref} » :\n\n${String(args.query).slice(0, 400)}\n\nConfirmer ?`)) { out.innerHTML = '<div class="es-info">Annulé.</div>'; return; }
+            d = await pluginAction(id, a, { ...args, confirm: true });
+          }
+          out.innerHTML = pluginResultHtml(d);
+        } catch (err) { out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; renderPluginsSectionIfReconnect(id); }
+      }
+    }
+    function renderPluginsSectionIfReconnect(id) { if (!pluginGet(id)) renderPluginsSection(); }
+
+    /* ---------- 🚀 Publier le projet du Studio (GitHub / Vercel / Netlify) ---------- */
+    function currentProjectFiles() {
+      return state.generatedFiles && state.generatedFiles.length ? ensureDeployReadyProject(state.generatedFiles) : [];
+    }
+    function ensurePublishModal() {
+      let m = document.getElementById('publish-modal');
+      if (m) return m;
+      m = document.createElement('div');
+      m.id = 'publish-modal';
+      m.className = 'bm-overlay';
+      m.setAttribute('role', 'dialog');
+      m.setAttribute('aria-modal', 'true');
+      document.body.appendChild(m);
+      m.addEventListener('click', (e) => {
+        if (e.target === m || e.target.closest('[data-pub-close]')) m.classList.remove('open');
+        if (e.target.closest('[data-pub-go]')) runPublish();
+        if (e.target.closest('[data-pub-plugins]')) { m.classList.remove('open'); openEngineSettings('plugins'); }
+      });
+      return m;
+    }
+    function openPublishDialog() {
+      const m = ensurePublishModal();
+      const files = currentProjectFiles();
+      const con = ['github', 'vercel', 'netlify'].filter((id) => pluginGet(id));
+      const guessName = cleanProjectName(state.chats.find((c) => c.id === state.activeChatId)?.title || 'mon-site');
+      let body;
+      if (!files.length) body = '<div class="es-note">Aucun projet à publier. Créez d’abord un site ou une application en mode <b>📱 Créateur Web &amp; Android</b>.</div>';
+      else if (!con.length) body = `<div class="es-note">Pour publier, connectez au moins <b>GitHub</b>, <b>Vercel</b> ou <b>Netlify</b>.</div><div class="es-acts"><button type="button" class="pri" data-pub-plugins>🔌 Connecter un plugin</button></div>`;
+      else body = `<div class="es-info">Projet : <b>${files.length} fichier(s)</b> — ${files.slice(0, 6).map((f) => escapeHtml(f.path)).join(', ')}${files.length > 6 ? '…' : ''}</div>
+        <label class="pl-lab">Nom du projet<input id="pub-name" class="pl-input" value="${escapeHtml(guessName)}" maxlength="80"></label>
+        ${['github', 'vercel', 'netlify'].map((id) => `<label class="pl-check"><input type="checkbox" data-pub-target="${id}" ${pluginGet(id) ? 'checked' : 'disabled'}> ${PLUGINS[id].icon} ${id === 'github' ? 'Envoyer sur GitHub (dépôt privé)' : id === 'vercel' ? 'Mettre en ligne sur Vercel' : 'Mettre en ligne sur Netlify'}${pluginGet(id) ? ` <small>(${escapeHtml(pluginGet(id).account)})</small>` : ' <small>(non connecté)</small>'}</label>`).join('')}
+        <div class="es-note">⚠️ Si un dépôt ou un site porte déjà ce nom, il sera <b>mis à jour</b> avec ces fichiers.</div>
+        <div class="es-acts"><button type="button" class="pri" data-pub-go>🚀 Oui, publier</button><button type="button" data-pub-close>Annuler</button></div>`;
+      m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>🚀 Publier le projet</h2><button type="button" class="es-x" data-pub-close aria-label="Fermer">✕</button></div><div class="es-body">${body}<div id="pub-log"></div></div></div>`;
+      m.classList.add('open');
+    }
+    function cleanProjectName(s) {
+      return String(s || 'mon-site').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'mon-site';
+    }
+    async function blobToB64(blob) {
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      let s = '';
+      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      return btoa(s);
+    }
+    async function runPublish() {
+      const log = document.getElementById('pub-log');
+      const go = document.querySelector('[data-pub-go]');
+      const name = cleanProjectName(document.getElementById('pub-name')?.value);
+      const targets = [...document.querySelectorAll('[data-pub-target]:checked')].map((x) => x.dataset.pubTarget);
+      if (!targets.length) { log.innerHTML = '<div class="es-info">Cochez au moins une destination.</div>'; return; }
+      const files = currentProjectFiles();
+      if (go) { go.disabled = true; go.textContent = 'Publication…'; }
+      const lines = [];
+      const show = () => { log.innerHTML = `<div class="es-note">${lines.join('<br>')}</div>`; };
+      const links = [];
+      for (const id of targets) {
+        lines.push(`⏳ ${PLUGINS[id].nom}…`); show();
+        try {
+          let d;
+          if (id === 'github') d = await pluginAction('github', 'publish', { repo: name, files, private: true, message: 'Publication depuis BOUA AI', confirm: true });
+          else if (id === 'vercel') d = await pluginAction('vercel', 'deploy', { name, files, confirm: true });
+          else d = await pluginAction('netlify', 'deploy', { name, zip: await blobToB64(createFallbackZipBlob(files)), confirm: true });
+          const url = d.url || d.siteUrl;
+          lines[lines.length - 1] = `✅ ${PLUGINS[id].nom} : ${escapeHtml(d.message || 'fait')}${url ? ` — <a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>` : ''}`;
+          links.push({ id, url, d });
+          if (id === 'vercel' && d.id) pollVercel(d.id, lines, lines.length - 1, show);
+        } catch (err) {
+          lines[lines.length - 1] = `❌ ${PLUGINS[id].nom} : ${escapeHtml(err.message)}`;
+        }
+        show();
+      }
+      if (go) { go.disabled = false; go.textContent = '🚀 Publier à nouveau'; }
+      const chat = state.chats.find((c) => c.id === state.activeChatId);
+      if (chat && links.length) {
+        chat.messages.push({ role: 'assistant', content: `🚀 **Projet « ${name} » publié**\n\n${links.map((l) => `- ${PLUGINS[l.id].icon} ${PLUGINS[l.id].nom} : ${l.url || l.d.message}`).join('\n')}\n\n_Un site Vercel ou Netlify met en général 20 à 60 secondes avant d’être visible._` });
+        chat.updatedAt = Date.now();
+        persistChats();
+        renderMessages();
+      }
+    }
+    async function pollVercel(id, lines, idx, show) {
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 4000));
+        try {
+          const s = await pluginAction('vercel', 'status', { id });
+          if (s.state === 'READY') { const u = s.aliases?.[0] ? `https://${s.aliases[0]}` : s.url; lines[idx] = `✅ Vercel : site en ligne — <a href="${escapeHtml(u)}" target="_blank" rel="noopener">${escapeHtml(u)}</a>`; show(); return; }
+          if (s.state === 'ERROR' || s.state === 'CANCELED') { lines[idx] = `❌ Vercel : échec du déploiement ${escapeHtml(s.error || '')}`; show(); return; }
+        } catch (e) { return; }
+      }
+    }
+
+    /* ---------- Plugins depuis la discussion : « publie mon site », « mes dépôts GitHub »… ---------- */
+    async function pluginChatIntent(chat, q) {
+      const t = String(q || '').toLowerCase();
+      if (/\b(publie|publier|mets?\s+(le|mon|ce)?\s*(site|projet|app\w*)?\s*en ligne|mettre en ligne|d[ée]ploie|d[ée]ployer|h[ée]berge)\b/.test(t) && /\b(site|projet|app|application|github|vercel|netlify|en ligne)\b/.test(t) && currentProjectFiles().length) {
+        chat.messages.push({ role: 'assistant', content: '🚀 Votre projet est prêt. Choisissez où le publier dans la fenêtre qui vient de s’ouvrir (GitHub, Vercel, Netlify), puis confirmez.' });
+        openPublishDialog();
+        return true;
+      }
+      const lists = [
+        [/\b(mes|liste)\b.*\b(d[ée]p[ôo]ts?|repos?)\b|\bgithub\b.*\b(d[ée]p[ôo]ts?|repos?)\b/, 'github', 'repos', 'Vos dépôts GitHub'],
+        [/\b(mes|liste)\b.*\bprojets?\b.*\bvercel\b|\bvercel\b.*\b(mes )?projets?\b/, 'vercel', 'projects', 'Vos projets Vercel'],
+        [/\b(mes|liste)\b.*\bprojets?\b.*\bsupabase\b|\bsupabase\b.*\bprojets?\b/, 'supabase', 'projects', 'Vos projets Supabase'],
+        [/\b(mes|liste)\b.*\bsites?\b.*\bnetlify\b|\bnetlify\b.*\bsites?\b/, 'netlify', 'sites', 'Vos sites Netlify'],
+      ];
+      for (const [re, id, action, title] of lists) {
+        if (!re.test(t)) continue;
+        if (!pluginGet(id)) {
+          chat.messages.push({ role: 'assistant', content: `🔌 Le plugin **${PLUGINS[id].nom}** n’est pas encore connecté. Ouvrez **⚙️ Paramètres → Plugins** et appuyez sur « Connecter ».` });
+          return true;
+        }
+        try {
+          const d = await pluginAction(id, action);
+          const items = d.items || [];
+          chat.messages.push({ role: 'assistant', content: `**${PLUGINS[id].icon} ${title}** (${items.length})\n\n${items.map((x) => `- [${x.name}](${x.url})${x.private ? ' 🔒' : ''}${x.state ? ' · ' + x.state : ''}`).join('\n') || '_Aucun élément._'}` });
+        } catch (err) {
+          chat.messages.push({ role: 'assistant', isError: true, content: `❌ ${PLUGINS[id].nom} : ${err.message}` });
+        }
+        return true;
+      }
+      return false;
+    }
 
     async function bouaCloudFetch(body, signal) {
       if (!isProviderConfigured('boua')) {
@@ -6913,6 +7190,8 @@ contenu complet du document
       const contextMessages = buildContextMessages(chat.messages);
 
       try {
+        // Plugins : « publie mon site », « mes dépôts GitHub »…
+        if (!opts.videoSb && !opts.compare && (await pluginChatIntent(chat, queryText))) return;
         // v14 : « Dessine… », « Fais une vidéo… » écrits dans n'importe quel mode
         const creative = opts.videoSb ? 'video' : opts.compare ? null : state.mode === 'image' ? 'image' : state.mode === 'video' ? 'video' : state.mode === 'builder' || state.mode === 'maths' ? null : detectCreativeIntent(queryText);
         if (creative === 'video') {
