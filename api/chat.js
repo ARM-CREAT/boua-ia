@@ -515,14 +515,16 @@ async function pluginWhoAmI(plugin, token) {
 async function githubPublish(token, login, a) {
   const repo = cleanName(a.repo);
   const files = cleanFiles(a.files);
+  const dest = String(a.owner || login).replace(/[^A-Za-z0-9-]/g, '').slice(0, 39) || login;
   let info;
   let created = false;
-  try { info = await GH(token, `/repos/${login}/${repo}`); } catch (e) {
+  try { info = await GH(token, `/repos/${dest}/${repo}`); } catch (e) {
     if (e.status !== 404) throw e;
-    info = await GH(token, '/user/repos', { method: 'POST', body: { name: repo, private: a.private !== false, auto_init: true, description: String(a.description || 'Créé avec BOUA AI').slice(0, 300) } });
+    const body = { name: repo, private: a.private !== false, auto_init: true, description: String(a.description || 'Créé avec BOUA AI').slice(0, 300) };
+    info = await GH(token, dest.toLowerCase() === String(login).toLowerCase() ? '/user/repos' : `/orgs/${dest}/repos`, { method: 'POST', body });
     created = true;
   }
-  const owner = info.owner?.login || login;
+  const owner = info.owner?.login || dest;
   const branch = info.default_branch || 'main';
   let ref = null;
   for (let i = 0; i < 6 && !ref; i++) {
@@ -545,10 +547,11 @@ async function githubPublish(token, login, a) {
   return { ok: true, created, repo: `${owner}/${repo}`, url: info.html_url || `https://github.com/${owner}/${repo}`, files: entries.length, message: `${created ? 'Dépôt créé' : 'Dépôt mis à jour'} : ${owner}/${repo} (${entries.length} fichier(s)).` };
 }
 
+const vTeam = (a, sep = '&') => (a && a.teamId ? `${sep}teamId=${encodeURIComponent(String(a.teamId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60))}` : '');
 async function vercelDeploy(token, a) {
   const name = cleanName(a.name);
   const files = cleanFiles(a.files);
-  const d = await VC(token, '/v13/deployments?skipAutoDetectionConfirmation=1', {
+  const d = await VC(token, `/v13/deployments?skipAutoDetectionConfirmation=1${vTeam(a)}`, {
     method: 'POST', ms: 45000,
     body: { name, target: 'production', files: files.map((f) => ({ file: f.path, data: fileB64(f), encoding: 'base64' })), projectSettings: { framework: null } },
   });
@@ -584,20 +587,28 @@ async function runPluginAction(plugin, token, account, action, a) {
       const txt = f.encoding === 'base64' ? new TextDecoder().decode(b64ToBytes(f.content)) : '';
       return { ok: true, path: f.path, url: f.html_url, content: txt.slice(0, 200000) };
     }
+    if (action === 'orgs') {
+      const r = await GH(token, '/user/orgs?per_page=50');
+      return { ok: true, account, items: [{ name: account, personal: true }, ...(r || []).map((o) => ({ name: o.login }))] };
+    }
     if (action === 'publish') { needConfirm(); return githubPublish(token, account, a); }
   }
   if (plugin === 'vercel') {
     if (action === 'projects') {
-      const r = await VC(token, '/v9/projects?limit=30');
+      const r = await VC(token, `/v9/projects?limit=30${vTeam(a)}`);
       return { ok: true, items: (r.projects || []).map((p) => ({ name: p.name, url: `https://${p.name}.vercel.app`, updated: p.updatedAt ? new Date(p.updatedAt).toISOString() : '', framework: p.framework || '' })) };
     }
     if (action === 'deployments') {
-      const r = await VC(token, '/v6/deployments?limit=15');
+      const r = await VC(token, `/v6/deployments?limit=15${vTeam(a)}`);
       return { ok: true, items: (r.deployments || []).map((d) => ({ name: d.name, url: `https://${d.url}`, state: d.state || d.readyState, created: d.created ? new Date(d.created).toISOString() : '' })) };
     }
     if (action === 'status') {
-      const d = await VC(token, `/v13/deployments/${encodeURIComponent(String(a.id || ''))}`);
+      const d = await VC(token, `/v13/deployments/${encodeURIComponent(String(a.id || ''))}${vTeam(a, '?')}`);
       return { ok: true, state: d.readyState || d.status, url: d.url ? `https://${d.url}` : '', aliases: d.alias || [], error: d.errorMessage || '' };
+    }
+    if (action === 'teams') {
+      const r = await VC(token, '/v2/teams?limit=50');
+      return { ok: true, account, items: [{ name: `${account} (personnel)`, id: '' }, ...((r && r.teams) || []).map((t) => ({ name: t.name || t.slug, id: t.id }))] };
     }
     if (action === 'deploy') { needConfirm(); return vercelDeploy(token, a); }
   }
@@ -1033,7 +1044,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 35, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 36, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1096,7 +1107,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 35, isAdmin, adminConfigure: admins.length > 0, ordre: order, engines };
+    const out = { version: 36, isAdmin, adminConfigure: admins.length > 0, ordre: order, engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
