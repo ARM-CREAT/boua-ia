@@ -4254,6 +4254,13 @@ contenu complet du document
         .pl-list{margin:8px 0 0 18px;font-size:12.5px;list-style:disc}
         .pl-pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:10px;font-size:11.5px;max-height:240px;overflow:auto;margin-top:8px}
         .pl-form{margin-top:6px}
+        .pl-accs{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+        .pl-acc{display:flex;align-items:center;gap:8px;font-size:13px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:5px 8px}
+        .pl-acc small{color:#64748b}
+        .pl-acc .pl-x{margin-left:auto;font-size:11.5px;border:1px solid #fecaca;color:#b91c1c;background:#fff;border-radius:8px;padding:3px 8px;cursor:pointer}
+        .pl-target{border:1px solid #e2e8f0;border-radius:12px;padding:6px 10px;margin:8px 0}
+        .pl-sub{font-size:12.5px;color:#475569;margin:2px 0 4px 26px}
+        .pl-sel{border:1px solid #cbd5e1;border-radius:8px;padding:3px 6px;font-size:12.5px;background:#fff;color:#0f172a;max-width:100%}
       </style>
       <div class="es-box">
         <div class="es-head"><h2>⚙️ Paramètres — Moteurs IA &amp; Plugins</h2><button type="button" class="es-x" data-es-close aria-label="Fermer">✕</button></div>
@@ -4339,22 +4346,62 @@ contenu complet du document
     const PLUGIN_STORE = 'boua-plugins-v1';
     function pluginStore() { try { return JSON.parse(localStorage.getItem(PLUGIN_STORE) || '{}') || {}; } catch (e) { return {}; } }
     function pluginSave(all) { try { localStorage.setItem(PLUGIN_STORE, JSON.stringify(all)); } catch (e) {} }
-    function pluginGet(id) { const p = pluginStore()[id]; return p && p.uid === (cloud.user?.uid || '') ? p : null; }
+    // Plusieurs comptes par plugin : { accounts: [{ key, blob, account, uid, at }], active: key }
+    function pluginEntry(all, id) {
+      let e = all[id];
+      if (e && e.blob && !e.accounts) e = all[id] = { accounts: [{ key: e.account || 'compte', ...e }], active: e.account || 'compte' };
+      return e || { accounts: [], active: '' };
+    }
+    function pluginAccounts(id) {
+      const uid = cloud.user?.uid || '';
+      return pluginEntry(pluginStore(), id).accounts.filter((a) => a.uid === uid);
+    }
+    function pluginGet(id, key) {
+      const list = pluginAccounts(id);
+      if (!list.length) return null;
+      const want = key || pluginEntry(pluginStore(), id).active;
+      return list.find((a) => a.key === want) || list[0];
+    }
+    function pluginAddAccount(id, rec) {
+      const all = pluginStore();
+      const e = pluginEntry(all, id);
+      e.accounts = e.accounts.filter((a) => !(a.key === rec.key && a.uid === rec.uid));
+      e.accounts.push(rec);
+      e.active = rec.key;
+      all[id] = e;
+      pluginSave(all);
+    }
+    function pluginRemoveAccount(id, key) {
+      const all = pluginStore();
+      const e = pluginEntry(all, id);
+      const uid = cloud.user?.uid || '';
+      e.accounts = e.accounts.filter((a) => !(a.key === key && a.uid === uid));
+      if (e.active === key) e.active = e.accounts.find((a) => a.uid === uid)?.key || '';
+      all[id] = e;
+      pluginSave(all);
+    }
+    function pluginSetActive(id, key) {
+      const all = pluginStore();
+      const e = pluginEntry(all, id);
+      e.active = key;
+      all[id] = e;
+      pluginSave(all);
+    }
     async function pluginCall(body) {
       if (!cloud.user || cloud.user.isAnonymous) throw new Error('Connectez-vous à un compte BOUA pour utiliser les plugins.');
       const token = await cloud.user.getIdToken();
       const res = await fetch(bouaCloudUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
       let d = {};
       try { d = await res.json(); } catch (e) { d = { ok: false, error: 'Réponse illisible du serveur.' }; }
-      if (d.reconnect && body.plugin) { const all = pluginStore(); delete all[body.plugin]; pluginSave(all); }
+      if (d.reconnect && body.plugin && body.blob) { const acc = pluginAccounts(body.plugin).find((a) => a.blob === body.blob); if (acc) pluginRemoveAccount(body.plugin, acc.key); }
       if (!res.ok || d.ok === false) {
         const msg = typeof d.error === 'string' ? d.error : d.error?.message || (res.status === 404 ? 'Serveur BOUA pas encore mis à jour (version 35 requise).' : `Erreur ${res.status}`);
         const e = new Error(msg); e.needConfirm = d.needConfirm; throw e;
       }
       return d;
     }
-    async function pluginAction(id, action, args = {}) {
-      const p = pluginGet(id);
+    async function pluginAction(id, action, args = {}, key) {
+      const p = pluginGet(id, key);
       if (!p) throw new Error(`Connectez d’abord ${PLUGINS[id].nom} dans ⚙️ Paramètres → Plugins.`);
       return pluginCall({ mode: 'plugin-action', plugin: id, blob: p.blob, action, args });
     }
@@ -4372,20 +4419,24 @@ contenu complet du document
       if (!box) return;
       const guest = !cloud.user || cloud.user.isAnonymous;
       box.innerHTML = `<h3 class="pl-h">🔌 Plugins</h3>
-        <div class="es-note" style="margin:0 0 10px">Branchez vos comptes pour que BOUA crée, publie et gère vos projets. ${guest ? '<b>Connectez-vous à un compte BOUA pour activer les plugins.</b>' : 'Le jeton est vérifié puis gardé <b>chiffré</b> sur cet appareil ; vous pouvez le révoquer à tout moment sur le site du service.'}</div>` +
+        <div class="es-note" style="margin:0 0 10px">Branchez vos comptes pour que BOUA crée, publie et gère vos projets. Vous pouvez connecter <b>plusieurs comptes</b> par service. ${guest ? '<b>Connectez-vous à un compte BOUA pour activer les plugins.</b>' : 'Chaque jeton est vérifié puis gardé <b>chiffré</b> sur cet appareil ; vous pouvez le révoquer à tout moment sur le site du service.'}</div>` +
         Object.entries(PLUGINS).map(([id, P]) => {
-          const c = P.soon ? null : pluginGet(id);
-          const badge = P.soon ? '<span class="es-badge off">Bientôt</span>' : c ? `<span class="es-badge ok">✅ ${escapeHtml(c.account || 'Connecté')}</span>` : '<span class="es-badge off">Non connecté</span>';
+          const list = P.soon ? [] : pluginAccounts(id);
+          const act = P.soon ? null : pluginGet(id);
+          const badge = P.soon ? '<span class="es-badge off">Bientôt</span>' : list.length > 1 ? `<span class="es-badge ok">✅ ${list.length} comptes</span>` : list.length ? `<span class="es-badge ok">✅ ${escapeHtml(list[0].account || 'Connecté')}</span>` : '<span class="es-badge off">Non connecté</span>';
+          let accHtml = '';
           let acts = '';
           if (!P.soon && !guest) {
-            acts = c
-              ? P.actions.map(([a, l]) => `<button type="button" data-pl-act="${id}:${a}">${l}</button>`).join('') + `<button type="button" data-pl-off="${id}">Déconnecter</button>`
-              : `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
+            if (list.length) {
+              accHtml = `<div class="pl-accs">${list.map((a) => `<label class="pl-acc"><input type="radio" name="pl-active-${id}" data-pl-active="${id}" value="${escapeHtml(a.key)}" ${a.key === act.key ? 'checked' : ''}> <span>${escapeHtml(a.account)}</span>${a.key === act.key && list.length > 1 ? ' <small>(actif)</small>' : ''}<button type="button" class="pl-x" data-pl-remove="${id}" data-key="${escapeHtml(a.key)}" title="Retirer ce compte">Retirer</button></label>`).join('')}</div>`;
+              acts = P.actions.map(([a, l]) => `<button type="button" data-pl-act="${id}:${a}">${l}</button>`).join('') + `<button type="button" data-pl-open="${id}">➕ Ajouter un compte</button>`;
+            } else acts = `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
           }
           return `<div class="es-row" data-plugin-row="${id}"><div class="es-top"><span class="es-name">${P.icon} ${P.nom}</span>${badge}</div><div class="es-info">${P.desc}</div>
+            ${accHtml}
             <div class="es-acts">${acts}</div>
             <div class="pl-form" data-pl-form="${id}" hidden>
-              <div class="es-info">1. <a href="${P.tokenUrl || '#'}" target="_blank" rel="noopener">Créer un jeton ${P.nom} ↗</a> — ${P.tokenHelp || ''}<br>2. Copiez le jeton et collez-le ici :</div>
+              <div class="es-info">${list.length ? `<b>Autre compte :</b> sur ${P.nom}, déconnectez-vous puis connectez-vous à l’autre compte (ou utilisez une fenêtre privée) avant de créer le jeton.<br>` : ''}1. <a href="${P.tokenUrl || '#'}" target="_blank" rel="noopener">Créer un jeton ${P.nom} ↗</a> — ${P.tokenHelp || ''}<br>2. Copiez le jeton et collez-le ici :</div>
               <div class="es-acts"><input type="password" autocomplete="off" spellcheck="false" placeholder="Jeton ${P.nom}" data-pl-token="${id}" class="pl-input"><button type="button" class="pri" data-pl-connect="${id}">Connecter</button></div>
             </div>
             <div class="pl-out" data-pl-out="${id}"></div></div>`;
@@ -4394,8 +4445,19 @@ contenu complet du document
     async function handlePluginsClick(e) {
       const open = e.target.closest('[data-pl-open]');
       if (open) { const f = document.querySelector(`[data-pl-form="${open.dataset.plOpen}"]`); if (f) f.hidden = !f.hidden; return; }
-      const off = e.target.closest('[data-pl-off]');
-      if (off) { const all = pluginStore(); delete all[off.dataset.plOff]; pluginSave(all); renderPluginsSection(); showToast(`${PLUGINS[off.dataset.plOff].nom} déconnecté de cet appareil. Pensez à révoquer le jeton sur le site du service.`, 'info'); return; }
+      const rem = e.target.closest('[data-pl-remove]');
+      if (rem) {
+        e.preventDefault();
+        const id = rem.dataset.plRemove;
+        const acc = pluginGet(id, rem.dataset.key);
+        if (!confirm(`Retirer le compte ${PLUGINS[id].nom} « ${acc?.account || rem.dataset.key} » de cet appareil ?`)) return;
+        pluginRemoveAccount(id, rem.dataset.key);
+        renderPluginsSection();
+        showToast(`Compte retiré. Pensez à révoquer le jeton sur le site de ${PLUGINS[id].nom}.`, 'info');
+        return;
+      }
+      const radio = e.target.closest('[data-pl-active]');
+      if (radio) { pluginSetActive(radio.dataset.plActive, radio.value); renderPluginsSection(); return; }
       const con = e.target.closest('[data-pl-connect]');
       if (con) {
         const id = con.dataset.plConnect;
@@ -4406,9 +4468,7 @@ contenu complet du document
         con.disabled = true; con.textContent = 'Vérification…';
         try {
           const d = await pluginCall({ mode: 'plugin-connect', plugin: id, token });
-          const all = pluginStore();
-          all[id] = { blob: d.blob, account: d.account, uid: cloud.user?.uid || '', at: Date.now() };
-          pluginSave(all);
+          pluginAddAccount(id, { key: String(d.account || 'compte'), blob: d.blob, account: d.account, uid: cloud.user?.uid || '', at: Date.now() });
           if (input) input.value = '';
           renderPluginsSection();
           showToast(`${PLUGINS[id].nom} connecté (${d.account}) ✅`, 'success');
@@ -4466,23 +4526,56 @@ contenu complet du document
         if (e.target.closest('[data-pub-go]')) runPublish();
         if (e.target.closest('[data-pub-plugins]')) { m.classList.remove('open'); openEngineSettings('plugins'); }
       });
+      m.addEventListener('change', (e) => {
+        const a = e.target.closest('[data-pub-acct]');
+        if (a) loadPublishScopes(a.dataset.pubAcct);
+      });
       return m;
     }
     function openPublishDialog() {
       const m = ensurePublishModal();
       const files = currentProjectFiles();
-      const con = ['github', 'vercel', 'netlify'].filter((id) => pluginGet(id));
+      const targets = ['github', 'vercel', 'netlify'];
+      const con = targets.filter((id) => pluginGet(id));
       const guessName = cleanProjectName(state.chats.find((c) => c.id === state.activeChatId)?.title || 'mon-site');
+      const label = { github: 'Envoyer sur GitHub (dépôt privé)', vercel: 'Mettre en ligne sur Vercel', netlify: 'Mettre en ligne sur Netlify' };
       let body;
       if (!files.length) body = '<div class="es-note">Aucun projet à publier. Créez d’abord un site ou une application en mode <b>📱 Créateur Web &amp; Android</b>.</div>';
       else if (!con.length) body = `<div class="es-note">Pour publier, connectez au moins <b>GitHub</b>, <b>Vercel</b> ou <b>Netlify</b>.</div><div class="es-acts"><button type="button" class="pri" data-pub-plugins>🔌 Connecter un plugin</button></div>`;
       else body = `<div class="es-info">Projet : <b>${files.length} fichier(s)</b> — ${files.slice(0, 6).map((f) => escapeHtml(f.path)).join(', ')}${files.length > 6 ? '…' : ''}</div>
         <label class="pl-lab">Nom du projet<input id="pub-name" class="pl-input" value="${escapeHtml(guessName)}" maxlength="80"></label>
-        ${['github', 'vercel', 'netlify'].map((id) => `<label class="pl-check"><input type="checkbox" data-pub-target="${id}" ${pluginGet(id) ? 'checked' : 'disabled'}> ${PLUGINS[id].icon} ${id === 'github' ? 'Envoyer sur GitHub (dépôt privé)' : id === 'vercel' ? 'Mettre en ligne sur Vercel' : 'Mettre en ligne sur Netlify'}${pluginGet(id) ? ` <small>(${escapeHtml(pluginGet(id).account)})</small>` : ' <small>(non connecté)</small>'}</label>`).join('')}
+        ${targets.map((id) => {
+          const list = pluginAccounts(id);
+          const act = pluginGet(id);
+          if (!list.length) return `<label class="pl-check"><input type="checkbox" data-pub-target="${id}" disabled> ${PLUGINS[id].icon} ${label[id]} <small>(non connecté)</small></label>`;
+          const accSel = list.length > 1
+            ? `<select class="pl-sel" data-pub-acct="${id}">${list.map((a) => `<option value="${escapeHtml(a.key)}" ${a.key === act.key ? 'selected' : ''}>${escapeHtml(a.account)}</option>`).join('')}</select>`
+            : `<small>(${escapeHtml(act.account)})</small>`;
+          const extra = id === 'github' ? `<div class="pl-sub">Destination : <select class="pl-sel" data-pub-owner><option value="">${escapeHtml(act.account)} (personnel)</option></select></div>`
+            : id === 'vercel' ? `<div class="pl-sub">Espace : <select class="pl-sel" data-pub-team><option value="">Personnel</option></select></div>` : '';
+          return `<div class="pl-target"><label class="pl-check"><input type="checkbox" data-pub-target="${id}" checked> ${PLUGINS[id].icon} ${label[id]}</label><div class="pl-sub">Compte : ${accSel}</div>${extra}</div>`;
+        }).join('')}
         <div class="es-note">⚠️ Si un dépôt ou un site porte déjà ce nom, il sera <b>mis à jour</b> avec ces fichiers.</div>
         <div class="es-acts"><button type="button" class="pri" data-pub-go>🚀 Oui, publier</button><button type="button" data-pub-close>Annuler</button></div>`;
       m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>🚀 Publier le projet</h2><button type="button" class="es-x" data-pub-close aria-label="Fermer">✕</button></div><div class="es-body">${body}<div id="pub-log"></div></div></div>`;
       m.classList.add('open');
+      if (files.length) { loadPublishScopes('github'); loadPublishScopes('vercel'); }
+    }
+    function pubAccountKey(id) { return document.querySelector(`[data-pub-acct="${id}"]`)?.value || pluginGet(id)?.key; }
+    async function loadPublishScopes(id) {
+      const sel = document.querySelector(id === 'github' ? '[data-pub-owner]' : id === 'vercel' ? '[data-pub-team]' : null);
+      if (!sel) return;
+      const key = pubAccountKey(id);
+      const acc = pluginGet(id, key);
+      try {
+        const d = await pluginAction(id, id === 'github' ? 'orgs' : 'teams', {}, key);
+        if (pubAccountKey(id) !== key) return;
+        sel.innerHTML = (d.items || []).map((x) => id === 'github'
+          ? `<option value="${x.personal ? '' : escapeHtml(x.name)}">${escapeHtml(x.name)}${x.personal ? ' (personnel)' : ' (organisation)'}</option>`
+          : `<option value="${escapeHtml(x.id || '')}">${escapeHtml(x.name)}</option>`).join('');
+      } catch (err) {
+        sel.innerHTML = `<option value="">${escapeHtml(acc?.account || '')} (personnel)</option>`;
+      }
     }
     function cleanProjectName(s) {
       return String(s || 'mon-site').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'mon-site';
@@ -4508,13 +4601,14 @@ contenu complet du document
         lines.push(`⏳ ${PLUGINS[id].nom}…`); show();
         try {
           let d;
-          if (id === 'github') d = await pluginAction('github', 'publish', { repo: name, files, private: true, message: 'Publication depuis BOUA AI', confirm: true });
-          else if (id === 'vercel') d = await pluginAction('vercel', 'deploy', { name, files, confirm: true });
-          else d = await pluginAction('netlify', 'deploy', { name, zip: await blobToB64(createFallbackZipBlob(files)), confirm: true });
+          const key = pubAccountKey(id);
+          if (id === 'github') d = await pluginAction('github', 'publish', { repo: name, owner: document.querySelector('[data-pub-owner]')?.value || '', files, private: true, message: 'Publication depuis BOUA AI', confirm: true }, key);
+          else if (id === 'vercel') d = await pluginAction('vercel', 'deploy', { name, files, teamId: document.querySelector('[data-pub-team]')?.value || '', confirm: true }, key);
+          else d = await pluginAction('netlify', 'deploy', { name, zip: await blobToB64(createFallbackZipBlob(files)), confirm: true }, key);
           const url = d.url || d.siteUrl;
           lines[lines.length - 1] = `✅ ${PLUGINS[id].nom} : ${escapeHtml(d.message || 'fait')}${url ? ` — <a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>` : ''}`;
           links.push({ id, url, d });
-          if (id === 'vercel' && d.id) pollVercel(d.id, lines, lines.length - 1, show);
+          if (id === 'vercel' && d.id) pollVercel(d.id, lines, lines.length - 1, show, key, document.querySelector('[data-pub-team]')?.value || '');
         } catch (err) {
           lines[lines.length - 1] = `❌ ${PLUGINS[id].nom} : ${escapeHtml(err.message)}`;
         }
@@ -4529,11 +4623,11 @@ contenu complet du document
         renderMessages();
       }
     }
-    async function pollVercel(id, lines, idx, show) {
+    async function pollVercel(id, lines, idx, show, key, teamId) {
       for (let i = 0; i < 20; i++) {
         await new Promise((r) => setTimeout(r, 4000));
         try {
-          const s = await pluginAction('vercel', 'status', { id });
+          const s = await pluginAction('vercel', 'status', { id, teamId }, key);
           if (s.state === 'READY') { const u = s.aliases?.[0] ? `https://${s.aliases[0]}` : s.url; lines[idx] = `✅ Vercel : site en ligne — <a href="${escapeHtml(u)}" target="_blank" rel="noopener">${escapeHtml(u)}</a>`; show(); return; }
           if (s.state === 'ERROR' || s.state === 'CANCELED') { lines[idx] = `❌ Vercel : échec du déploiement ${escapeHtml(s.error || '')}`; show(); return; }
         } catch (e) { return; }
