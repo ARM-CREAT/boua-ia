@@ -4304,6 +4304,7 @@ contenu complet du document
         const rank = (d.ordre || []).indexOf(e.id);
         const lines = [];
         if (rank >= 0 && e.configure) lines.push(`Priorité : ${rank + 1}${rank === 0 ? ' (moteur principal)' : ' (secours)'}`);
+        if (d.moteurCode === e.id && e.configure) lines.push('💻 Sites, applications et code : <b>moteur prioritaire</b>' + (e.id === 'claude' ? ' (Claude Sonnet) · discussion : secours (Claude Haiku, moins cher)' : ''));
         if (e.id === 'gemini' && e.configure) lines.push(`${e.cles} clé(s) Google configurée(s)${e.modelesEcartes?.length ? ' · modèles en pause : ' + escapeHtml(e.modelesEcartes.join(', ')) : ''}`);
         if (e.solde) lines.push(`Solde : <b>${escapeHtml(e.solde)}</b>${e.disponible === false ? ' — à recharger' : ''}`);
         if (e.sansCredit) lines.push('Ce moteur a refusé une demande (crédit épuisé ou clé refusée). BOUA l’ignore 20 min puis réessaie.');
@@ -4707,6 +4708,7 @@ contenu complet du document
           query: state.turnContext?.query || '',
           lang: state.lang,
           maxTokens: state.mode === 'builder' ? 32768 : 16384,
+          task: state.mode === 'builder' ? 'code' : 'chat',
           engine: opts.engine || state.cloudEngine || 'auto',
           engineOnly: Boolean(opts.engineOnly),
           temperature: state.mode === 'builder' || state.mode === 'maths' ? 0.2 : 0.5,
