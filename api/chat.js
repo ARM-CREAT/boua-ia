@@ -14,6 +14,7 @@
  *   OPENAI_API_KEY      (facultatif)  ChatGPT  — aussi accepté : CHATGPT_API_KEY      | OPENAI_MODEL pour forcer un modèle
  *   ANTHROPIC_API_KEY   (facultatif)  Claude   — aussi accepté : CLAUDE_API_KEY       | CLAUDE_MODEL pour forcer un modèle
  *   DEEPSEEK_API_KEY    (facultatif)  DeepSeek                                     | DEEPSEEK_MODEL pour forcer un modèle
+ *   BOUA_CODE_ENGINE    (facultatif)  moteur prioritaire pour sites / applications / code (défaut : claude, sinon Gemini)
  *   BOUA_ENGINE_ORDER   (facultatif)  ordre des moteurs, ex. « gemini,claude,openai,deepseek » (par défaut)
  *   GEMINI_MODEL        (facultatif)  forcer un modèle texte précis
  *   GEMINI_IMAGE_MODEL  (facultatif)  forcer un modèle d'image précis
@@ -229,27 +230,37 @@ export function pickOpenAIModel(ids) {
   list.sort((a, b) => parseFloat(b.m[1]) - parseFloat(a.m[1]) || (b.m[2] ? 1 : 0) - (a.m[2] ? 1 : 0));
   return list[0]?.id || 'gpt-4o-mini';
 }
-export function pickClaudeModel(models) {
-  // La liste Anthropic est triée du plus récent au plus ancien : on prend le Sonnet le plus récent
+export function pickClaudeModel(models, kind = 'sonnet') {
+  // La liste Anthropic est triée du plus récent au plus ancien.
+  // 'sonnet' : sites, applications, code (qualité) · 'haiku' : discussion en secours (rapide, moins cher)
   const ids = models.map((m) => m.id || '');
-  return ids.find((id) => /sonnet/.test(id)) || ids[0] || 'claude-sonnet-4-5';
+  const sonnet = ids.find((id) => /sonnet/.test(id));
+  if (kind === 'haiku') return ids.find((id) => /haiku/.test(id)) || sonnet || ids[0] || 'claude-haiku-4-5';
+  return sonnet || ids[0] || 'claude-sonnet-4-5';
 }
-async function resolveOtherModel(engine, key) {
-  const forced = { openai: env('OPENAI_MODEL'), claude: env('CLAUDE_MODEL'), deepseek: env('DEEPSEEK_MODEL') }[engine];
+// Demande de création de site / application / code (en plus du mode « Créateur Web & Android »)
+const CODE_TASK_RE = /\b(cr[ée]e[rz]?|g[ée]n[èe]re[rz]?|code[rz]?|programme[rz]?|d[ée]veloppe[rz]?|fais|faire|construi[st]|build|create|make|write)\b[^.?!\n]{0,60}\b(site|application|appli|app|page web|landing|html|css|javascript|typescript|kotlin|pwa|script|fonction|composant|api|jeu|formulaire|tableau de bord|dashboard)\b/i;
+
+async function resolveOtherModel(engine, key, task = 'chat') {
+  const kind = engine === 'claude' && task !== 'code' ? 'haiku' : 'sonnet';
+  const forced = engine === 'claude'
+    ? (task === 'code' ? env('CLAUDE_CODE_MODEL') : env('CLAUDE_CHAT_MODEL')) || env('CLAUDE_MODEL')
+    : { openai: env('OPENAI_MODEL'), deepseek: env('DEEPSEEK_MODEL') }[engine];
   if (forced) return forced;
-  const c = otherModelCache[engine];
+  const cacheKey = engine === 'claude' ? `claude-${kind}` : engine;
+  const c = otherModelCache[cacheKey];
   if (c && Date.now() < c.exp) return c.model;
-  let model = { openai: 'gpt-4o-mini', claude: 'claude-sonnet-4-5', deepseek: 'deepseek-chat' }[engine];
+  let model = { openai: 'gpt-4o-mini', claude: kind === 'haiku' ? 'claude-haiku-4-5' : 'claude-sonnet-4-5', deepseek: 'deepseek-chat' }[engine];
   try {
     if (engine === 'openai') {
       const r = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` } });
       if (r.ok) model = pickOpenAIModel(((await r.json()).data || []).map((m) => m.id));
     } else if (engine === 'claude') {
       const r = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
-      if (r.ok) model = pickClaudeModel((await r.json()).data || []);
+      if (r.ok) model = pickClaudeModel((await r.json()).data || [], kind);
     }
   } catch (e) {}
-  otherModelCache[engine] = { model, exp: Date.now() + 6 * 3600 * 1000 };
+  otherModelCache[cacheKey] = { model, exp: Date.now() + 6 * 3600 * 1000 };
   return model;
 }
 
@@ -1044,7 +1055,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 36, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 37, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1107,7 +1118,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 36, isAdmin, adminConfigure: admins.length > 0, ordre: order, engines };
+    const out = { version: 37, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -1307,6 +1318,7 @@ export default async function handler(req) {
   let webResults = [];
   const lastUserQ = [...contents].reverse().find((c) => c.role === 'user');
   const qText0 = String(body.query || lastUserQ?.parts?.map((p) => p.text || '').join(' ') || '').slice(0, 600);
+  const rawUserText = String(lastUserQ?.parts?.map((p) => p.text || '').join(' ') || '').slice(0, 2000); // avant ajout des résultats de recherche
   const socialPlatforms = isImage || plain ? [] : detectSocial(qText0);
   const newsy = !isImage && !plain && (Boolean(body.mustSearch) || NEWSY_RE.test(qText0) || socialPlatforms.length > 0);
   if (!isImage && !plain && (newsy || (wantWeb && body.alwaysSearch))) {
@@ -1354,6 +1366,13 @@ export default async function handler(req) {
   const wanted = String(body.engine || 'auto').toLowerCase().replace('chatgpt', 'openai');
   let order = (wanted in configured ? [wanted, ...baseOrder.filter((x) => x !== wanted)] : baseOrder).filter((e) => configured[e]);
   if (body.engineOnly && wanted in configured) order = configured[wanted] ? [wanted] : []; // mode /comparer : un seul moteur
+  // SITES / APPLICATIONS / CODE : Claude Sonnet passe en premier (meilleur en code), Gemini reste en secours.
+  // Désactivable avec BOUA_CODE_ENGINE=gemini (ou un autre moteur).
+  const codeEngine = (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase().replace('chatgpt', 'openai');
+  const codeTask = !isImage && (body.task === 'code' || CODE_TASK_RE.test(rawUserText));
+  if (codeTask && wanted === 'auto' && !body.engineOnly && configured[codeEngine] && !engineDead(codeEngine) && order.includes(codeEngine)) {
+    order = [codeEngine, ...order.filter((e) => e !== codeEngine)];
+  }
   if (isImage) order = body.fast ? [] : order.filter((e) => e === 'gemini'); // images : Gemini puis service gratuit
   if (!order.length && !isImage) return jsonError(503, `Moteur ${ENGINE_LABELS[wanted] || wanted} non configuré sur le serveur.`, origin);
 
@@ -1781,8 +1800,8 @@ export default async function handler(req) {
           continue;
         }
         try {
-          model = await resolveOtherModel(engine, key);
-          const r = await callOtherEngine(engine, key, model, contents, system, { maxTokens: body.maxTokens });
+          model = await resolveOtherModel(engine, key, codeTask ? 'code' : 'chat');
+          const r = await callOtherEngine(engine, key, model, contents, system, { maxTokens: engine === 'claude' && !codeTask ? Math.min(Number(body.maxTokens) || 8192, 8192) : body.maxTokens });
           if (!r.ok) {
             lastMsg = (await readErr(r)) || `HTTP ${r.status}`;
             const why = reasonOf(r.status, lastMsg);
@@ -1791,7 +1810,7 @@ export default async function handler(req) {
               logEvent('moteur-sans-credit', `${ENGINE_LABELS[engine]} → ${why} (ignoré 20 min)`);
             }
             tried.push(`${ENGINE_LABELS[engine]} ${model} → ${why}`);
-            if (r.status === 404) delete otherModelCache[engine];
+            if (r.status === 404) { delete otherModelCache[engine]; delete otherModelCache['claude-haiku']; delete otherModelCache['claude-sonnet']; }
             continue;
           }
           await send(`: modele ${model}\n\n`);
