@@ -2602,20 +2602,52 @@
       return `<p>${html}</p>`;
     }
 
+    // ZIP standard (sans compression) : CRC-32 et date corrects pour Windows, macOS, Android et Linux
+    const ZIP_CRC_TABLE = (() => {
+      const t = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        t[n] = c >>> 0;
+      }
+      return t;
+    })();
+    function zipCrc32(bytes) {
+      let c = 0xffffffff;
+      for (let i = 0; i < bytes.length; i++) c = ZIP_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    }
     function createFallbackZipBlob(entries) {
       const encoder = new TextEncoder();
       const parts = [];
       const central = [];
       let offset = 0;
+      const d = new Date();
+      const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
+      const dosDate = (Math.max(0, d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+      const seen = new Set();
+      const list = [];
+      for (const item of entries || []) {
+        const path = String(item?.path || '').replace(/\\/g, '/').replace(/^\/+/, '').split('/').filter((x) => x && x !== '..').join('/');
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+        const c = item.content;
+        const data = c instanceof Uint8Array ? c : c instanceof ArrayBuffer ? new Uint8Array(c) : encoder.encode(c == null ? '' : String(c));
+        list.push({ path, data });
+      }
 
-      for (const item of entries) {
-        const nameB = encoder.encode(item.path);
-        const dataB = encoder.encode(item.content);
+      for (const { path, data: dataB } of list) {
+        const nameB = encoder.encode(path);
+        const crc = zipCrc32(dataB);
         const lh = new Uint8Array(30 + nameB.length);
         const v = new DataView(lh.buffer);
         v.setUint32(0, 0x04034b50, true);
         v.setUint16(4, 20, true);
-        v.setUint16(6, 0x0800, true);
+        v.setUint16(6, 0x0800, true); // noms en UTF-8
+        v.setUint16(8, 0, true); // stocké (sans compression)
+        v.setUint16(10, dosTime, true);
+        v.setUint16(12, dosDate, true);
+        v.setUint32(14, crc, true);
         v.setUint32(18, dataB.length, true);
         v.setUint32(22, dataB.length, true);
         v.setUint16(26, nameB.length, true);
@@ -2627,6 +2659,10 @@
         cv.setUint16(4, 20, true);
         cv.setUint16(6, 20, true);
         cv.setUint16(8, 0x0800, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint16(12, dosTime, true);
+        cv.setUint16(14, dosDate, true);
+        cv.setUint32(16, crc, true);
         cv.setUint32(20, dataB.length, true);
         cv.setUint32(24, dataB.length, true);
         cv.setUint16(28, nameB.length, true);
@@ -2642,8 +2678,8 @@
       const eocd = new Uint8Array(22);
       const ev = new DataView(eocd.buffer);
       ev.setUint32(0, 0x06054b50, true);
-      ev.setUint16(8, entries.length, true);
-      ev.setUint16(10, entries.length, true);
+      ev.setUint16(8, list.length, true);
+      ev.setUint16(10, list.length, true);
       ev.setUint32(12, cdSize, true);
       ev.setUint32(16, offset, true);
 
@@ -2659,7 +2695,7 @@
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 60000); // laisser le temps au navigateur d'enregistrer le fichier
     }
 
     async function downloadFullDeploymentPack() {
@@ -4995,10 +5031,19 @@ contenu complet du document
       }
 
       const files = [];
-      const fRegex = /<file path="([^"]+)">([\s\S]*?)<\/file>/g;
+      // Nettoie un bloc de code éventuellement placé à l'intérieur d'une balise <file>
+      const cleanFileBody = (body) => String(body || '').replace(/^\n/, '').replace(/\n$/, '').replace(/^\s*\x60\x60\x60[\w+-]*[^\n]*\n/, '').replace(/\n\s*\x60\x60\x60\s*$/, '');
+      const fRegex = /<file\s+path\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/file>/gi;
       let fm;
       while ((fm = fRegex.exec(text)) !== null) {
-        files.push({ path: fm[1].trim(), content: fm[2].replace(/^\n/, '').replace(/\n$/, '') });
+        files.push({ path: fm[1].trim(), content: cleanFileBody(fm[2]) });
+      }
+      fRegex.lastIndex = 0;
+      // Réponse coupée : dernier fichier commencé mais jamais fermé
+      const tail = text.replace(fRegex, '').match(/<file\s+path\s*=\s*["']([^"']+)["'][^>]*>([\s\S]+)$/i);
+      fRegex.lastIndex = 0;
+      if (tail && tail[2].trim().length > 20 && !files.some((f) => f.path === tail[1].trim())) {
+        files.push({ path: tail[1].trim(), content: cleanFileBody(tail[2]) });
       }
 
       // Extraction de secours si un modèle utilise ```lang:chemin/fichier.ext
@@ -5011,8 +5056,24 @@ contenu complet du document
         }
       }
 
+      // Dernier secours : blocs ```html / ```css / ```js sans nom de fichier → index.html, style.css, script.js
+      if (files.length === 0) {
+        const fence = '\x60\x60\x60';
+        const blockRegex = new RegExp(fence + '(html|htm|css|javascript|js)[ \\t]*\\n([\\s\\S]*?)' + fence, 'gi');
+        const names = { html: 'index.html', htm: 'index.html', css: 'style.css', javascript: 'script.js', js: 'script.js' };
+        const found = {};
+        let bm;
+        while ((bm = blockRegex.exec(text)) !== null) {
+          const name = names[bm[1].toLowerCase()];
+          if (!found[name]) found[name] = bm[2].replace(/\n$/, '');
+        }
+        if (found['index.html'] && /<(!doctype|html|body)\b/i.test(found['index.html'])) {
+          for (const [path, content] of Object.entries(found)) files.push({ path, content });
+        }
+      }
+
       const deployReadyFiles = files.length > 0 ? ensureDeployReadyProject(files) : [];
-      const displayMd = text.replace(/<file path="([^"]+)">([\s\S]*?)<\/file>/g, (_, p) => `\n> 📄 \`${p}\`\n`);
+      const displayMd = text.replace(fRegex, (_, p) => `\n> 📄 \`${p}\`\n`).replace(/<file\s+path\s*=\s*["']([^"']+)["'][^>]*>[\s\S]+$/i, (_, p) => `\n> 📄 \`${p}\` (réponse coupée : fichier peut-être incomplet)\n`);
 
       return { thinking, displayMd, files: deployReadyFiles, doc, videoSb, graphExpr, suggestions };
     }
