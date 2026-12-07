@@ -251,6 +251,56 @@
     /* Ombres plus douces */
     html.theme-light .shadow-2xl, html.theme-light .shadow-xl, html.theme-light .shadow-lg { --tw-shadow-color: rgba(0,0,0,.08); }
   </style>
+    <style id="boua-plugins-agence-css">
+        .bm-overlay{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.45);padding:12px}
+        .bm-overlay.open{display:flex}
+        .bm-box{background:#fff;color:#0f172a;border-radius:18px;width:100%;max-width:560px;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:14px}
+        .bm-box .es-head,#engine-settings-modal .es-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid #e2e8f0;position:sticky;top:0;background:#fff;z-index:1}
+        .bm-box h2{font-size:17px;font-weight:700;margin:0}
+        .bm-box .es-x{border:0;background:#f1f5f9;border-radius:10px;width:34px;height:34px;font-size:18px;cursor:pointer;color:#334155}
+        .bm-box .es-body{padding:14px 18px 18px}
+        .bm-box .es-info,#engine-settings-modal .pl-out .es-info{font-size:12.5px;color:#475569;margin-top:6px}
+        .bm-box .es-note{font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:8px;line-height:1.55}
+        .bm-box .es-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+        .bm-box .es-acts button{font-size:12.5px;font-weight:600;border-radius:10px;padding:7px 12px;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a}
+        .bm-box .es-acts .pri{background:#2563eb;border-color:#2563eb;color:#fff}
+        .bm-box a,#engine-settings-modal .es-info a,#engine-settings-modal .pl-list a{color:#2563eb}
+        #engine-settings-modal .pl-h{font-size:15px;font-weight:700;margin:18px 0 8px}
+        .pl-input{flex:1;min-width:180px;border:1px solid #cbd5e1;border-radius:10px;padding:7px 10px;font-size:13px;color:#0f172a;background:#fff}
+        .pl-lab{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:600;color:#334155;margin:12px 0 6px}
+        .pl-check{display:flex;align-items:center;gap:8px;font-size:13.5px;margin:7px 0}
+        .pl-check small{color:#64748b}
+        .pl-list{margin:8px 0 0 18px;font-size:12.5px;list-style:disc}
+        .pl-pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:10px;font-size:11.5px;max-height:240px;overflow:auto;margin-top:8px}
+        .pl-form{margin-top:6px}
+        .ag-card{margin:10px 0;border:1px solid #c7e9dc;background:#f6fbf9;border-radius:16px;padding:12px;color:#0f172a}
+        .ag-title{font-weight:700;font-size:15px;margin-bottom:4px}
+        .ag-small{font-size:12.5px;color:#475569;margin-top:4px;line-height:1.5}
+        .ag-tasks{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+        .ag-task{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:9px 10px}
+        .ag-task.ag-run{border-color:#60a5fa;box-shadow:0 0 0 2px rgba(96,165,250,.2)}
+        .ag-task.ag-done{border-color:#86efac}
+        .ag-task.ag-error{border-color:#fca5a5}
+        .ag-top{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+        .ag-name{font-weight:600;font-size:13px}
+        .ag-st{font-size:11.5px;color:#475569;white-space:nowrap}
+        .ag-img{display:block;max-width:100%;max-height:300px;border-radius:10px;margin-top:8px}
+        .ag-det{margin-top:6px;font-size:12.5px}
+        .ag-det summary{cursor:pointer;color:#047857;font-weight:600}
+        .ag-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+        .ag-acts button,.ag-acts a{font-size:12px;font-weight:600;border-radius:9px;padding:6px 11px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;cursor:pointer;text-decoration:none}
+        .ag-acts .pri{background:#059669;border-color:#059669;color:#fff}
+        .ag-bar{height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-top:8px}
+        .ag-bar span{display:block;height:100%;background:#10b981;transition:width .4s}
+        .gm-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+        .gm-item{border:1px solid #e2e8f0;border-radius:10px;padding:8px;background:#fff}
+        .gm-unread{border-left:4px solid #2563eb}
+        .gm-from{font-size:12px;color:#475569}
+        .gm-subj{font-weight:600;font-size:13px}
+        .gm-snip{font-size:12px;color:#64748b}
+        .gm-body{white-space:pre-wrap;font-family:inherit;font-size:12.5px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;max-height:300px;overflow:auto;margin-top:8px;color:#0f172a}
+        .gm-ta{min-height:160px;resize:vertical;font-family:inherit}
+    </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
 
@@ -1457,6 +1507,12 @@
               'Quelles sont les énergies renouvelables les plus prometteuses cette année ?',
             ],
           },
+          agence: {
+            label: "Agence IA",
+            hint: "Une équipe d'agents (chercheur, rédacteur, designer, vidéaste, développeurs, éditeur PDF) réalise votre projet complet",
+            placeholder: "Décrivez votre projet : ex. campagne pour mon entreprise avec site, logo, posts, vidéo et plaquette PDF…",
+            starters: ["Lance une campagne pour BOUA Trans : site web, logo, 3 posts Facebook, une vidéo et une plaquette PDF", "Prépare un dossier sur l'histoire et la géographie du Mali : recherche, texte, illustration et PDF", "Crée une application Android et un site pour un restaurant, avec les textes et une affiche"],
+          },
           redaction: {
             label: 'Rédaction & Docs',
             hint: 'Rédige et traduit des documents professionnels (FR, ES, EN, AR) dans le Canvas',
@@ -1573,6 +1629,12 @@
               'Compara las mejores plataformas gratuitas de hosting (Vercel, Firebase, GitHub)',
               '¿Cuáles son las energías renovables más eficientes este año?',
             ],
+          },
+          agence: {
+            label: "Agencia IA",
+            hint: "Un equipo de agentes (investigador, redactor, diseñador, videógrafo, desarrolladores, editor PDF) realiza tu proyecto completo",
+            placeholder: "Describe tu proyecto: p. ej. campaña con web, logo, posts, vídeo y folleto PDF…",
+            starters: ["Lanza una campaña para BOUA Trans: web, logo, 3 posts, un vídeo y un folleto PDF", "Prepara un dossier sobre la historia y geografía de Malí: investigación, texto, ilustración y PDF", "Crea una app Android y una web para un restaurante, con textos y un cartel"],
           },
           redaction: {
             label: 'Redacción y Docs',
@@ -1691,6 +1753,12 @@
               'What are the most promising renewable energy technologies this year?',
             ],
           },
+          agence: {
+            label: "AI Agency",
+            hint: "A team of agents (researcher, writer, designer, video maker, developers, PDF editor) delivers your whole project",
+            placeholder: "Describe your project: e.g. a campaign with website, logo, posts, video and PDF brochure…",
+            starters: ["Launch a campaign for BOUA Trans: website, logo, 3 posts, a video and a PDF brochure", "Prepare a report on the history and geography of Mali: research, text, illustration and PDF", "Create an Android app and a website for a restaurant, with texts and a poster"],
+          },
           redaction: {
             label: 'Writing & Docs',
             hint: 'Drafts and translates professional documents (FR, ES, EN, AR) in Canvas',
@@ -1807,6 +1875,12 @@
               'قارن بين أفضل منصات الاستضافة المجانية (Vercel و Firebase و GitHub)',
               'ما هي أكثر تقنيات الطاقة المتجددة تطوراً هذا العام؟',
             ],
+          },
+          agence: {
+            label: "وكالة الذكاء الاصطناعي",
+            hint: "فريق من الوكلاء (باحث، كاتب، مصمم، صانع فيديو، مطورون، محرر PDF) ينجز مشروعك كاملاً",
+            placeholder: "صف مشروعك: مثلاً حملة مع موقع وشعار ومنشورات وفيديو وكتيب PDF…",
+            starters: ["أطلق حملة لشركة BOUA Trans: موقع، شعار، 3 منشورات، فيديو وكتيب PDF", "حضّر ملفاً عن تاريخ وجغرافيا مالي: بحث، نص، رسم و PDF", "أنشئ تطبيق أندرويد وموقعاً لمطعم مع النصوص وملصق"],
           },
           redaction: {
             label: 'الكتابة والمستندات',
@@ -4269,27 +4343,6 @@ contenu complet du document
         #engine-settings-modal .es-acts .pri{background:#2563eb;border-color:#2563eb;color:#fff}
         #engine-settings-modal .es-note{font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:6px;line-height:1.5}
         #engine-settings-modal code{background:#eef2ff;color:#3730a3;border-radius:6px;padding:1px 5px;font-size:12px}
-        .bm-overlay{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.45);padding:12px}
-        .bm-overlay.open{display:flex}
-        .bm-box{background:#fff;color:#0f172a;border-radius:18px;width:100%;max-width:560px;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:14px}
-        .bm-box .es-head,#engine-settings-modal .es-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid #e2e8f0;position:sticky;top:0;background:#fff;z-index:1}
-        .bm-box h2{font-size:17px;font-weight:700;margin:0}
-        .bm-box .es-x{border:0;background:#f1f5f9;border-radius:10px;width:34px;height:34px;font-size:18px;cursor:pointer;color:#334155}
-        .bm-box .es-body{padding:14px 18px 18px}
-        .bm-box .es-info,#engine-settings-modal .pl-out .es-info{font-size:12.5px;color:#475569;margin-top:6px}
-        .bm-box .es-note{font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:8px;line-height:1.55}
-        .bm-box .es-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-        .bm-box .es-acts button{font-size:12.5px;font-weight:600;border-radius:10px;padding:7px 12px;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a}
-        .bm-box .es-acts .pri{background:#2563eb;border-color:#2563eb;color:#fff}
-        .bm-box a,#engine-settings-modal .es-info a,#engine-settings-modal .pl-list a{color:#2563eb}
-        #engine-settings-modal .pl-h{font-size:15px;font-weight:700;margin:18px 0 8px}
-        .pl-input{flex:1;min-width:180px;border:1px solid #cbd5e1;border-radius:10px;padding:7px 10px;font-size:13px;color:#0f172a;background:#fff}
-        .pl-lab{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:600;color:#334155;margin:12px 0 6px}
-        .pl-check{display:flex;align-items:center;gap:8px;font-size:13.5px;margin:7px 0}
-        .pl-check small{color:#64748b}
-        .pl-list{margin:8px 0 0 18px;font-size:12.5px;list-style:disc}
-        .pl-pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:10px;font-size:11.5px;max-height:240px;overflow:auto;margin-top:8px}
-        .pl-form{margin-top:6px}
         .pl-accs{margin-top:8px;display:flex;flex-direction:column;gap:4px}
         .pl-acc{display:flex;align-items:center;gap:8px;font-size:13px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:5px 8px}
         .pl-acc small{color:#64748b}
@@ -4377,12 +4430,13 @@ contenu complet du document
       vercel: { icon: '▲', nom: 'Vercel', desc: 'Mettre un site en ligne en un clic et suivre les déploiements.', tokenUrl: 'https://vercel.com/account/settings/tokens', tokenHelp: 'Bouton « Create », nom « BOUA AI », portée : votre compte.', actions: [['projects', '📦 Mes projets'], ['deployments', '🕒 Déploiements']] },
       supabase: { icon: '🟩', nom: 'Supabase', desc: 'Bases de données : voir vos projets, lancer des requêtes SQL, récupérer l’URL et la clé publique.', tokenUrl: 'https://supabase.com/dashboard/account/tokens', tokenHelp: 'Bouton « Generate new token », nom « BOUA AI ».', actions: [['projects', '🗄 Mes projets'], ['sql', '🧮 Requête SQL'], ['keys', '🔑 URL + clé publique']] },
       netlify: { icon: '◆', nom: 'Netlify', desc: 'Autre hébergeur gratuit : publier un site en un clic.', tokenUrl: 'https://app.netlify.com/user/applications#personal-access-tokens', tokenHelp: 'Section « Personal access tokens » → « New access token ».', actions: [['sites', '🌐 Mes sites']] },
+      gmail: { icon: '📧', nom: 'Gmail', desc: 'Lire vos e-mails, rédiger avec BOUA et envoyer (toujours après votre confirmation).', oauth: true, actions: [['inbox', '📥 Boîte de réception'], ['compose', '✉️ Écrire un e-mail']] },
       firebase: { icon: '🔥', nom: 'Firebase', desc: 'Bientôt : créer les bases Firestore et l’authentification de vos applications.', soon: true },
       drive: { icon: '📁', nom: 'Google Drive', desc: 'Bientôt : enregistrer et ouvrir vos fichiers.', soon: true },
     };
     const PLUGIN_STORE = 'boua-plugins-v1';
     function pluginStore() { try { return JSON.parse(localStorage.getItem(PLUGIN_STORE) || '{}') || {}; } catch (e) { return {}; } }
-    function pluginSave(all) { try { localStorage.setItem(PLUGIN_STORE, JSON.stringify(all)); } catch (e) {} }
+    function pluginSave(all) { try { localStorage.setItem(PLUGIN_STORE, JSON.stringify(all)); } catch (e) {} if (typeof pluginVaultPush === 'function') pluginVaultPush(); }
     // Plusieurs comptes par plugin : { accounts: [{ key, blob, account, uid, at }], active: key }
     function pluginEntry(all, id) {
       let e = all[id];
@@ -4412,6 +4466,7 @@ contenu complet du document
       const all = pluginStore();
       const e = pluginEntry(all, id);
       const uid = cloud.user?.uid || '';
+      e.removed = [...(e.removed || []), ...e.accounts.filter((a) => a.key === key && a.uid === uid).map((a) => a.key + '|' + a.at)].slice(-20);
       e.accounts = e.accounts.filter((a) => !(a.key === key && a.uid === uid));
       if (e.active === key) e.active = e.accounts.find((a) => a.uid === uid)?.key || '';
       all[id] = e;
@@ -4466,8 +4521,8 @@ contenu complet du document
           if (!P.soon && !guest) {
             if (list.length) {
               accHtml = `<div class="pl-accs">${list.map((a) => `<label class="pl-acc"><input type="radio" name="pl-active-${id}" data-pl-active="${id}" value="${escapeHtml(a.key)}" ${a.key === act.key ? 'checked' : ''}> <span>${escapeHtml(a.account)}</span>${a.key === act.key && list.length > 1 ? ' <small>(actif)</small>' : ''}<button type="button" class="pl-x" data-pl-remove="${id}" data-key="${escapeHtml(a.key)}" title="Retirer ce compte">Retirer</button></label>`).join('')}</div>`;
-              acts = P.actions.map(([a, l]) => `<button type="button" data-pl-act="${id}:${a}">${l}</button>`).join('') + `<button type="button" data-pl-open="${id}">➕ Ajouter un compte</button>`;
-            } else acts = `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
+              acts = P.actions.map(([a, l]) => `<button type="button" data-pl-act="${id}:${a}">${l}</button>`).join('') + `<button type="button" ${P.oauth ? `data-pl-oauth="${id}"` : `data-pl-open="${id}"`}>➕ Ajouter un compte</button>`;
+            } else acts = P.oauth ? `<button type="button" class="pri" data-pl-oauth="${id}">🔗 Se connecter avec Google</button>` : `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
           }
           return `<div class="es-row" data-plugin-row="${id}"><div class="es-top"><span class="es-name">${P.icon} ${P.nom}</span>${badge}</div><div class="es-info">${P.desc}</div>
             ${accHtml}
@@ -4480,6 +4535,17 @@ contenu complet du document
         }).join('');
     }
     async function handlePluginsClick(e) {
+      const oa = e.target.closest('[data-pl-oauth]');
+      if (oa) { gmailConnect(document.querySelector(`[data-pl-out="${oa.dataset.plOauth}"]`)); return; }
+      const ga = e.target.closest('[data-pl-act^="gmail:"]');
+      if (ga) {
+        const a = ga.dataset.plAct.split(':')[1];
+        const out = document.querySelector('[data-pl-out="gmail"]');
+        if (a === 'compose') { document.getElementById('engine-settings-modal')?.classList.remove('open'); openComposeDialog({}); return; }
+        out.innerHTML = '<div class="es-info">⏳ Chargement…</div>';
+        try { const d = await pluginAction('gmail', 'inbox', { max: 10 }); out.innerHTML = gmailInboxHtml(d.items || [], pluginGet('gmail')?.key); } catch (err) { out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; renderPluginsSectionIfReconnect('gmail'); }
+        return;
+      }
       const open = e.target.closest('[data-pl-open]');
       if (open) { const f = document.querySelector(`[data-pl-form="${open.dataset.plOpen}"]`); if (f) f.hidden = !f.hidden; return; }
       const rem = e.target.closest('[data-pl-remove]');
@@ -4701,6 +4767,713 @@ contenu complet du document
         return true;
       }
       return false;
+    }
+
+    /* =====================================================================================
+     * 🏢 MODE AGENCE : un chef de projet + une équipe d'agents IA spécialisés
+     * 1) Le chef de projet écrit un plan (tâches → agents) et le montre AVANT de démarrer.
+     * 2) Après « Lancer l'équipe », chaque agent travaille dans l'ordre (recherche → textes →
+     *    images → vidéo → site → appli Android → PDF), avec le moteur IA le plus adapté.
+     * 3) Tout est livré dans la discussion + un ZIP unique (textes, images, vidéo, site, appli, PDF).
+     * ===================================================================================== */
+    const AGENTS = {
+      chercheur: { icon: '🔎', nom: 'Chercheur', role: 'Recherche, histoire, géographie, actualités (avec sources)', ordre: 0 },
+      redacteur: { icon: '✍️', nom: 'Rédacteur', role: 'Textes, posts, slogans, articles, histoires', ordre: 1 },
+      designer: { icon: '🎨', nom: 'Designer', role: 'Images, logos, affiches', ordre: 2 },
+      videaste: { icon: '🎬', nom: 'Vidéaste', role: 'Scénario et vidéo', ordre: 3 },
+      dev_web: { icon: '💻', nom: 'Développeur web', role: 'Sites web et PWA prêts à publier', ordre: 4 },
+      dev_android: { icon: '📱', nom: 'Développeur Android', role: 'Application Android (Kotlin, Android Studio)', ordre: 5 },
+      pdf: { icon: '📄', nom: 'Éditeur PDF', role: 'Plaquettes, rapports, devis en PDF', ordre: 6 },
+    };
+    const AGENCY_MAX_TASKS = 8;
+    const agencyRuns = new Map(); // id du projet → AbortController
+
+    const AGENCY_PLAN_PROMPT = (lang) => `Tu es le CHEF DE PROJET de l'agence BOUA AI. Ton équipe :
+- chercheur : recherches factuelles (histoire, géographie, actualités, chiffres) avec sources
+- redacteur : textes (posts réseaux sociaux, slogans, articles, histoires, discours, e-mails)
+- designer : UNE image par tâche (logo, affiche, illustration, visuel de post)
+- videaste : UNE courte vidéo de présentation (scénario + images + musique)
+- dev_web : un site web complet (HTML/CSS/JS) prêt à publier
+- dev_android : une application Android (projet Kotlin pour Android Studio)
+- pdf : un document PDF mis en page (plaquette, rapport, devis, dossier)
+
+Découpe la demande du client en tâches concrètes (1 à ${AGENCY_MAX_TASKS}). N'utilise QUE les agents utiles à la demande.
+Règles : pas plus de 3 tâches designer, 1 tâche videaste, 1 dev_web, 1 dev_android, 2 pdf. Si une tâche a besoin de faits (histoire, géographie, entreprise, lieu), ajoute d'abord une tâche chercheur.
+Chaque "consigne" doit être précise et autonome (sujet, public, ton, longueur, couleurs, langue ${lang}).
+Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
+<plan>{"titre":"nom court du projet","resume":"1 à 2 phrases","taches":[{"agent":"chercheur","titre":"…","consigne":"…"}]}</plan>`;
+
+    const AGENT_SYS = {
+      chercheur: (lang) => `Tu es l'agent CHERCHEUR de l'agence BOUA AI. Rassemble des informations exactes et vérifiées pour l'équipe. Donne des faits précis (dates, lieux, chiffres), des points clés en liste et une courte synthèse. Signale clairement ce qui est incertain. N'invente jamais de chiffres. Réponds en ${lang}, en Markdown.`,
+      redacteur: (lang) => `Tu es l'agent RÉDACTEUR de l'agence BOUA AI. Écris des textes prêts à l'emploi, clairs et percutants, adaptés au public et au support demandés (posts, slogans, articles, histoires…). Utilise les recherches fournies et n'invente aucun fait. Donne directement le texte final, bien structuré en Markdown, en ${lang}.`,
+      dev_web: (lang) => `Tu es l'agent DÉVELOPPEUR WEB de l'agence BOUA AI. Crée un site web complet, moderne, responsive (mobile d'abord), accessible et rapide, en HTML/CSS/JavaScript sans framework ni étape de compilation. Utilise les textes et faits fournis. Encadre CHAQUE fichier ainsi : <file path="nom.ext">contenu complet</file>. Fichiers attendus : index.html, style.css, script.js, manifest.json, README.md. Aucun lien vers des images externes inventées. Textes du site en ${lang}. Après les fichiers, 3 lignes maximum d'explication.`,
+      dev_android: (lang) => `Tu es l'agent DÉVELOPPEUR ANDROID de l'agence BOUA AI. Crée un projet Android Studio complet en Kotlin (XML pour les écrans), minSdk 26, targetSdk 35, Gradle Kotlin DSL, sans bibliothèque exotique. Encadre CHAQUE fichier ainsi : <file path="chemin/nom.ext">contenu complet</file>. Fichiers attendus au minimum : settings.gradle.kts, build.gradle.kts, app/build.gradle.kts, app/src/main/AndroidManifest.xml, app/src/main/java/com/boua/app/MainActivity.kt, app/src/main/res/layout/activity_main.xml, app/src/main/res/values/strings.xml, app/src/main/res/values/themes.xml, README.md (comment ouvrir et compiler). Textes de l'application en ${lang}. Après les fichiers, 3 lignes maximum d'explication.`,
+      pdf: (lang) => `Tu es l'agent ÉDITEUR PDF de l'agence BOUA AI. Rédige le contenu d'un document professionnel à partir des éléments fournis. Réponds UNIQUEMENT avec ce JSON entre balises : <doc>{"titre":"…","sous_titre":"…","sections":[{"titre":"…","paragraphes":["…","…"],"points":["…"]}]}</doc>. 3 à 7 sections, phrases complètes, en ${lang}. N'invente aucun prix, chiffre ou fait absent des éléments fournis : écris « à compléter » si une information manque.`,
+    };
+
+    function agencyLangName() { return I18N[state.lang]?.aiLangName || 'Français'; }
+
+    function parseAgencyPlan(txt) {
+      const raw = String(txt || '');
+      const m = raw.match(/<plan>([\s\S]*?)<\/plan>/i) || raw.match(/(\{[\s\S]*"taches"[\s\S]*\})/);
+      if (!m) return null;
+      let p;
+      try { p = JSON.parse(m[1].replace(/^\s*\x60\x60\x60(json)?|\x60\x60\x60\s*$/g, '')); } catch (e) { return null; }
+      const caps = { designer: 3, videaste: 1, dev_web: 1, dev_android: 1, pdf: 2, chercheur: 3, redacteur: 4 };
+      const count = {};
+      const taches = (Array.isArray(p.taches) ? p.taches : [])
+        .map((t) => ({ agent: String(t.agent || '').toLowerCase().trim(), titre: String(t.titre || '').slice(0, 120), consigne: String(t.consigne || t.titre || '').slice(0, 1500) }))
+        .filter((t) => AGENTS[t.agent] && t.consigne && (count[t.agent] = (count[t.agent] || 0) + 1) <= caps[t.agent])
+        .slice(0, AGENCY_MAX_TASKS);
+      if (!taches.length) return null;
+      return { titre: String(p.titre || 'Projet BOUA').slice(0, 100), resume: String(p.resume || '').slice(0, 400), taches };
+    }
+
+    /** Plan de secours si le chef de projet ne répond pas correctement */
+    function fallbackAgencyPlan(q) {
+      const t = String(q || '').toLowerCase();
+      const taches = [];
+      const add = (agent, titre) => taches.push({ agent, titre, consigne: `${titre} — demande du client : ${q}` });
+      if (/histoire|g[ée]ograph|recherche|informations?|faits|actualit/.test(t)) add('chercheur', 'Recherche des informations');
+      if (/texte|post|slogan|article|r[ée]dig|[ée]cri|histoire|discours|campagne/.test(t) || !taches.length) add('redacteur', 'Rédaction des textes');
+      if (/image|logo|affiche|visuel|dessin|illustration|campagne/.test(t)) add('designer', 'Création du visuel');
+      if (/vid[ée]o|clip|film/.test(t)) add('videaste', 'Vidéo de présentation');
+      if (/site|page web|landing|pwa/.test(t)) add('dev_web', 'Site web');
+      if (/android|application|appli|apk/.test(t)) add('dev_android', 'Application Android');
+      if (/pdf|plaquette|brochure|rapport|devis|dossier|document/.test(t)) add('pdf', 'Document PDF');
+      return { titre: String(q).slice(0, 60), resume: 'Plan préparé automatiquement.', taches };
+    }
+
+    function agencyTaskStatusLabel(s) {
+      return { wait: '⏳ En attente', run: '⚙️ En cours…', done: '✅ Terminé', error: '❌ Échec', skip: '⏭️ Annulé' }[s] || s;
+    }
+
+    function agencyHtml(m, idx) {
+      const a = m.agency;
+      if (!a) return '';
+      const running = agencyRuns.has(a.id);
+      const tasks = (a.tasks || []).map((t, i) => {
+        const A = AGENTS[t.agent] || { icon: '🤖', nom: t.agent };
+        let body = '';
+        if (t.status === 'done') {
+          if (t.image) body += `<img src="${t.image}" alt="" class="ag-img">`;
+          if (t.text) body += `<details class="ag-det"><summary>Voir le texte</summary><div class="markdown-body text-sm">${renderMarkdown(t.text)}</div></details>`;
+          if (t.files?.length) body += `<div class="ag-small">📁 ${t.files.length} fichier(s) : ${t.files.slice(0, 5).map((f) => escapeHtml(f.path)).join(', ')}${t.files.length > 5 ? '…' : ''}</div>`;
+          if (t.video) body += liveVideos.has(t.video.url) ? `<video src="${t.video.url}" controls playsinline class="ag-img"></video>` : '<div class="ag-small">🎬 Vidéo créée (voir le message vidéo ci-dessous ; elle n’est pas gardée après fermeture).</div>';
+          if (t.pdf) body += `<div class="ag-small">📄 ${escapeHtml(t.pdfName || 'document.pdf')} (${Math.max(1, Math.round((t.pdf.length * 0.75) / 1024))} Ko)</div>`;
+        } else if (t.status === 'error') body = `<div class="ag-small">${escapeHtml(t.error || 'Erreur')}</div>`;
+        const acts = [];
+        if (t.status === 'done' && t.files?.length && t.agent === 'dev_web') acts.push(`<button type="button" data-ag-site="${idx}:${i}">▶ Aperçu &amp; code</button><button type="button" data-ag-publish="${idx}:${i}">🚀 Publier</button>`);
+        if (t.status === 'done' && t.files?.length && t.agent === 'dev_android') acts.push(`<button type="button" data-ag-site="${idx}:${i}">📂 Voir le code</button>`);
+        if (t.status === 'done' && t.pdf) acts.push(`<button type="button" data-ag-pdf="${idx}:${i}">⬇ PDF</button>`);
+        if (t.status === 'done' && t.image) acts.push(`<a href="${t.image}" download="boua-agence-${i + 1}.jpg">⬇ Image</a>`);
+        if (t.status === 'error' && !running) acts.push(`<button type="button" data-ag-retry="${idx}:${i}">↻ Réessayer</button>`);
+        return `<div class="ag-task ag-${t.status}"><div class="ag-top"><span class="ag-name">${A.icon} ${escapeHtml(A.nom)} — ${escapeHtml(t.titre || '')}</span><span class="ag-st">${agencyTaskStatusLabel(t.status)}</span></div>
+          ${a.status === 'plan' ? `<div class="ag-small">${escapeHtml(t.consigne)}</div>` : ''}${body}${acts.length ? `<div class="ag-acts">${acts.join('')}</div>` : ''}</div>`;
+      }).join('');
+      const done = (a.tasks || []).filter((t) => t.status === 'done').length;
+      let head = '';
+      if (a.status === 'planning') head = '<div class="ag-small">🧭 Le chef de projet prépare le plan…</div>';
+      else if (a.status === 'plan') head = `<div class="ag-small">Voici le plan proposé. Vous pouvez le lancer tel quel, ou réécrire votre demande pour le modifier.</div><div class="ag-acts"><button type="button" class="pri" data-ag-start="${idx}">▶ Lancer l'équipe (${a.tasks.length} tâche${a.tasks.length > 1 ? 's' : ''})</button></div>`;
+      else if (running) head = `<div class="ag-bar"><span style="width:${Math.round((done / Math.max(1, a.tasks.length)) * 100)}%"></span></div><div class="ag-acts"><button type="button" data-ag-stop="${idx}">⏹ Arrêter l'équipe</button></div>`;
+      else if (a.status === 'done' || a.status === 'stopped') head = `<div class="ag-acts"><button type="button" class="pri" data-ag-zip="${idx}">⬇ Tout télécharger (ZIP)</button></div>${a.status === 'stopped' ? '<div class="ag-small">⏹ Projet arrêté : les tâches terminées sont livrées.</div>' : ''}`;
+      return `<div class="ag-card"><div class="ag-title">🏢 Agence BOUA — ${escapeHtml(a.titre || 'Projet')}</div>${a.resume ? `<div class="ag-small">${escapeHtml(a.resume)}</div>` : ''}${head}<div class="ag-tasks">${tasks}</div></div>`;
+    }
+
+    function agencySummaryMd(a) {
+      const lines = [`🏢 **Agence BOUA — ${a.titre}**`, a.resume ? `\n${a.resume}` : '', ''];
+      if (a.status === 'plan' || a.status === 'planning') {
+        lines.push('**Plan proposé :**');
+        a.tasks.forEach((t, i) => lines.push(`${i + 1}. ${AGENTS[t.agent].icon} **${AGENTS[t.agent].nom}** — ${t.titre}`));
+        return lines.join('\n');
+      }
+      a.tasks.forEach((t) => {
+        const A = AGENTS[t.agent];
+        lines.push(`### ${A.icon} ${A.nom} — ${t.titre} · ${agencyTaskStatusLabel(t.status)}`);
+        if (t.text && (t.agent === 'chercheur' || t.agent === 'redacteur')) lines.push(t.text.slice(0, 6000));
+        else if (t.files?.length) lines.push(`Fichiers : ${t.files.map((f) => '`' + f.path + '`').join(', ')}`);
+        else if (t.pdfName) lines.push(`Document : ${t.pdfName}`);
+        lines.push('');
+      });
+      return lines.join('\n');
+    }
+
+    function agencyRender(chat, idx) {
+      const m = chat.messages[idx];
+      if (m?.agency) m.content = agencySummaryMd(m.agency);
+      chat.updatedAt = Date.now();
+      renderMessages();
+    }
+
+    /** 1) Le chef de projet prépare le plan (appelé depuis runAssistantTurn en mode Agence) */
+    async function runAgencyProject(chat, queryText, signal) {
+      const msg = { role: 'assistant', content: '🏢 Le chef de projet prépare le plan…', engineUsed: 'boua', agency: { id: 'ag_' + Date.now(), request: queryText, titre: 'Nouveau projet', resume: '', status: 'planning', tasks: [] } };
+      chat.messages.push(msg);
+      const idx = chat.messages.length - 1;
+      renderMessages();
+      let plan = null;
+      for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+        try {
+          const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: queryText }] }], systemInstruction: AGENCY_PLAN_PROMPT(agencyLangName()) + (attempt ? '\nIMPORTANT : réponds seulement avec la balise <plan> contenant du JSON valide.' : ''), speed: 'fast', lang: state.lang, maxTokens: 3000, temperature: 0.3, engine: 'auto', task: 'chat', noSearch: true }, signal);
+          plan = parseAgencyPlan(txt);
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+        }
+      }
+      if (!plan) plan = fallbackAgencyPlan(queryText);
+      Object.assign(msg.agency, { titre: plan.titre, resume: plan.resume, status: 'plan', tasks: plan.taches.sort((x, y) => AGENTS[x.agent].ordre - AGENTS[y.agent].ordre).map((t) => ({ ...t, status: 'wait' })) });
+      agencyRender(chat, idx);
+      persistChats();
+    }
+
+    function agencyContext(a, upto) {
+      const parts = [];
+      a.tasks.slice(0, upto).forEach((t) => {
+        if (t.status === 'done' && t.text && (t.agent === 'chercheur' || t.agent === 'redacteur')) parts.push(`### ${AGENTS[t.agent].nom} — ${t.titre}\n${t.text}`);
+      });
+      return parts.join('\n\n').slice(0, 9000);
+    }
+
+    async function toJpegDataUrl(url, max = 1024, q = 0.85) {
+      const img = await loadImg(url);
+      if (!img) return url;
+      const r = Math.min(1, max / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round((img.naturalWidth || img.width) * r));
+      c.height = Math.max(1, Math.round((img.naturalHeight || img.height) * r));
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      try { return c.toDataURL('image/jpeg', q); } catch (e) { return url; }
+    }
+
+    async function runAgencyTask(chat, a, i, signal) {
+      const t = a.tasks[i];
+      const lang = agencyLangName();
+      const ctx = agencyContext(a, i);
+      const brief = `Projet : ${a.titre}\nDemande du client : ${a.request}\n\nTA TÂCHE : ${t.titre}\n${t.consigne}${ctx ? `\n\nÉLÉMENTS DÉJÀ PRODUITS PAR L'ÉQUIPE :\n${ctx}` : ''}`;
+      const ask = (sys, extra = {}) => cloudText({ contents: [{ role: 'user', parts: [{ text: brief }] }], systemInstruction: sys, speed: 'fast', lang: state.lang, maxTokens: 8192, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true, ...extra }, signal);
+      if (t.agent === 'chercheur') {
+        t.text = (await ask(AGENT_SYS.chercheur(lang), { noSearch: false, web: true, temperature: 0.3 })).trim();
+      } else if (t.agent === 'redacteur') {
+        t.text = (await ask(AGENT_SYS.redacteur(lang))).trim();
+      } else if (t.agent === 'designer') {
+        const opt = creativeOptions(t.consigne);
+        const prompt = `${t.consigne}. Projet : ${a.titre}. Style professionnel, couleurs harmonieuses, haute qualité, sans texte illisible.`;
+        const seed = Math.floor(Math.random() * 1e6);
+        let url = '';
+        try { url = await cloudImage(prompt, opt.ratio || '1:1', seed, false, signal); } catch (e) { if (e.name === 'AbortError') throw e; }
+        if (!url) url = await browserImage(prompt, opt.ratio || '1:1', seed + 7, signal);
+        if (!url) throw new Error('Image non générée (service d’images indisponible). Réessayez.');
+        t.image = await toJpegDataUrl(url);
+      } else if (t.agent === 'videaste') {
+        const before = chat.messages.length;
+        await makeChatVideo(chat, `${t.consigne}\n(Projet : ${a.titre}${ctx ? ` — éléments : ${ctx.slice(0, 1500)}` : ''})`, signal);
+        const vm = chat.messages.slice(before).reverse().find((x) => x.generatedVideo);
+        if (!vm) throw new Error('La vidéo n’a pas pu être créée.');
+        t.video = { url: vm.generatedVideo, ext: vm.videoExt || 'webm' };
+      } else if (t.agent === 'dev_web' || t.agent === 'dev_android') {
+        const txt = await ask(AGENT_SYS[t.agent](lang), { task: 'code', maxTokens: 32768, temperature: 0.4, speed: 'quality' });
+        const files = parseAiReply(txt).files.filter((f) => f.content && f.content.trim());
+        if (!files.length) throw new Error('Aucun fichier n’a été produit. Réessayez.');
+        t.files = files;
+        t.text = txt.replace(/<file\s+path\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/file>/gi, '').trim().slice(0, 1500);
+      } else if (t.agent === 'pdf') {
+        const txt = await ask(AGENT_SYS.pdf(lang), { temperature: 0.4 });
+        const mm = txt.match(/<doc>([\s\S]*?)<\/doc>/i) || txt.match(/(\{[\s\S]*"sections"[\s\S]*\})/);
+        let doc = null;
+        try { doc = mm ? JSON.parse(mm[1]) : null; } catch (e) {}
+        if (!doc || !Array.isArray(doc.sections)) doc = { titre: t.titre || a.titre, sous_titre: a.titre, sections: [{ titre: t.titre || 'Document', paragraphes: String(txt).replace(/<\/?doc>/g, '').split(/\n{2,}/).slice(0, 30) }] };
+        const cover = a.tasks.find((x) => x.agent === 'designer' && x.image)?.image || '';
+        const bytes = await buildSimplePdf(doc, cover);
+        t.pdf = 'data:application/pdf;base64,' + bytesToB64Client(bytes);
+        t.pdfName = cleanProjectName(doc.titre || t.titre || 'document') + '.pdf';
+        t.text = [doc.titre, ...(doc.sections || []).map((s) => `## ${s.titre}\n${(s.paragraphes || []).join('\n\n')}${(s.points || []).length ? '\n' + s.points.map((p) => '- ' + p).join('\n') : ''}`)].join('\n\n');
+      }
+    }
+
+    function bytesToB64Client(bytes) {
+      let s = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(s);
+    }
+
+    /** 2) L'équipe travaille (après « Lancer l'équipe ») */
+    async function startAgency(chat, idx, onlyTask) {
+      const m = chat.messages[idx];
+      const a = m?.agency;
+      if (!a || agencyRuns.has(a.id)) return;
+      const ctrl = new AbortController();
+      agencyRuns.set(a.id, ctrl);
+      a.status = 'running';
+      agencyRender(chat, idx);
+      try {
+        for (let i = 0; i < a.tasks.length; i++) {
+          const t = a.tasks[i];
+          if (onlyTask !== undefined ? i !== onlyTask : t.status === 'done') continue;
+          if (ctrl.signal.aborted) break;
+          t.status = 'run';
+          t.error = '';
+          agencyRender(chat, idx);
+          try {
+            await runAgencyTask(chat, a, i, ctrl.signal);
+            t.status = 'done';
+          } catch (e) {
+            if (e.name === 'AbortError' || ctrl.signal.aborted) { t.status = 'skip'; break; }
+            t.status = 'error';
+            t.error = String(e.message || e).slice(0, 300);
+          }
+          agencyRender(chat, idx);
+        }
+      } finally {
+        a.tasks.forEach((t) => { if (t.status === 'run' || (ctrl.signal.aborted && t.status === 'wait')) t.status = 'skip'; });
+        a.status = ctrl.signal.aborted ? 'stopped' : 'done';
+        agencyRuns.delete(a.id);
+        agencyRender(chat, idx);
+        persistChats();
+        if (!ctrl.signal.aborted) showToast(`🏢 Projet « ${a.titre} » terminé`, 'success');
+      }
+    }
+
+    function dataUrlToBytes(u) {
+      const b = String(u).split(',')[1] || '';
+      const s = atob(b);
+      const a = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+      return a;
+    }
+
+    async function agencyZip(a) {
+      const entries = [];
+      const slug = (s, n) => `${String(n).padStart(2, '0')}-${cleanProjectName(s || 'tache').slice(0, 40)}`;
+      entries.push({ path: 'LISEZ-MOI.md', content: agencySummaryMd(a) + `\n\n---\nDemande : ${a.request}\nCréé avec BOUA AI — mode Agence.` });
+      for (let i = 0; i < a.tasks.length; i++) {
+        const t = a.tasks[i];
+        if (t.status !== 'done') continue;
+        const base = slug(t.titre, i + 1);
+        if (t.agent === 'chercheur' || t.agent === 'redacteur') entries.push({ path: `textes/${base}.md`, content: t.text || '' });
+        if (t.image) entries.push({ path: `images/${base}.jpg`, content: dataUrlToBytes(t.image) });
+        if (t.video && liveVideos.has(t.video.url)) entries.push({ path: `video/${base}.${t.video.ext}`, content: new Uint8Array(await liveVideos.get(t.video.url).blob.arrayBuffer()) });
+        if (t.files?.length) {
+          const dir = t.agent === 'dev_android' ? 'application-android' : 'site-web';
+          t.files.forEach((f) => entries.push({ path: `${dir}/${f.path}`, content: f.content }));
+        }
+        if (t.pdf) entries.push({ path: `documents/${t.pdfName || base + '.pdf'}`, content: dataUrlToBytes(t.pdf) });
+      }
+      return createFallbackZipBlob(entries);
+    }
+
+    function agencyFind(attr) {
+      const [mi, ti] = String(attr).split(':').map(Number);
+      const chat = getActiveChat();
+      const m = chat?.messages?.[mi];
+      return { chat, mi, ti, m, a: m?.agency, t: m?.agency?.tasks?.[ti] };
+    }
+
+    document.addEventListener('click', async (e) => {
+      const el = e.target.closest?.('[data-ag-start],[data-ag-stop],[data-ag-zip],[data-ag-site],[data-ag-publish],[data-ag-pdf],[data-ag-retry]');
+      if (!el) return;
+      e.preventDefault();
+      if (el.dataset.agStart !== undefined) {
+        const { chat, mi } = agencyFind(el.dataset.agStart);
+        if (!cloud.user) { showToast('Connectez-vous pour lancer l’équipe.', 'error'); return; }
+        startAgency(chat, mi);
+      } else if (el.dataset.agStop !== undefined) {
+        const { a } = agencyFind(el.dataset.agStop);
+        agencyRuns.get(a?.id)?.abort();
+      } else if (el.dataset.agRetry !== undefined) {
+        const { chat, mi, ti } = agencyFind(el.dataset.agRetry);
+        startAgency(chat, mi, ti);
+      } else if (el.dataset.agZip !== undefined) {
+        const { a } = agencyFind(el.dataset.agZip);
+        if (!a) return;
+        el.disabled = true;
+        try {
+          const blob = await agencyZip(a);
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `agence-${cleanProjectName(a.titre)}.zip`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } finally { el.disabled = false; }
+      } else if (el.dataset.agSite !== undefined || el.dataset.agPublish !== undefined) {
+        const { t } = agencyFind(el.dataset.agSite ?? el.dataset.agPublish);
+        if (!t?.files?.length) return;
+        state.generatedFiles = t.files;
+        state.selectedFilePath = t.files[0].path;
+        if (el.dataset.agPublish !== undefined) openPublishDialog();
+        else { state.showStudio = true; state.studioTab = 'preview'; renderStudio(); }
+      } else if (el.dataset.agPdf !== undefined) {
+        const { t } = agencyFind(el.dataset.agPdf);
+        if (!t?.pdf) return;
+        const blob = new Blob([dataUrlToBytes(t.pdf)], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = t.pdfName || 'document.pdf';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    });
+
+    /* ---------- Générateur PDF intégré (A4, Helvetica, accents français, image de couverture) ---------- */
+    const PDF_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+    const PDF_CP1252 = { '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, 'Œ': 0x8c, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '™': 0x99, 'œ': 0x9c, 'Ÿ': 0x9f };
+    function pdfChar(ch) {
+      const c = ch.charCodeAt(0);
+      if (c >= 32 && c < 127) return ch;
+      if (c >= 160 && c <= 255) return String.fromCharCode(c);
+      if (PDF_CP1252[ch]) return String.fromCharCode(PDF_CP1252[ch]);
+      const base = ch.normalize('NFD')[0];
+      if (base && base.charCodeAt(0) < 127 && base.charCodeAt(0) >= 32) return base;
+      return '';
+    }
+    function pdfText(s) { return [...String(s || '').replace(/\s+/g, ' ')].map(pdfChar).join(''); }
+    function pdfWidth(s, size, bold) {
+      let w = 0;
+      for (const ch of s) {
+        const c = ch.charCodeAt(0);
+        const base = c >= 32 && c < 127 ? c : (ch.normalize('NFD').charCodeAt(0) || 101);
+        w += PDF_W[(base >= 32 && base < 127 ? base : 101) - 32] || 556;
+      }
+      return (w * size * (bold ? 1.06 : 1)) / 1000;
+    }
+    function pdfEsc(s) { return s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)'); }
+    function pdfWrap(text, size, maxW, bold) {
+      const words = pdfText(text).split(' ').filter(Boolean);
+      const lines = [];
+      let cur = '';
+      for (const w of words) {
+        const test = cur ? cur + ' ' + w : w;
+        if (pdfWidth(test, size, bold) <= maxW || !cur) cur = test;
+        else { lines.push(cur); cur = w; }
+      }
+      if (cur) lines.push(cur);
+      return lines;
+    }
+    const cleanMdLine = (s) => String(s || '').replace(/\*\*|__|\x60/g, '').replace(/^#+\s*/, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
+
+    async function buildSimplePdf(doc, coverDataUrl) {
+      const W = 595.28, H = 841.89, M = 56, CW = W - 2 * M;
+      const pages = [];
+      let ops = [];
+      let y = H - M;
+      const newPage = () => { if (ops.length) pages.push(ops); ops = []; y = H - M; };
+      const text = (s, x, yy, size, bold, rgb = '0.12 0.16 0.22') => ops.push(`BT ${rgb} rg /${bold ? 'F2' : 'F1'} ${size} Tf ${x.toFixed(2)} ${yy.toFixed(2)} Td (${pdfEsc(s)}) Tj ET`);
+      const para = (s, size = 11, bold = false, rgb, indent = 0, gap = 6) => {
+        const lh = size * 1.42;
+        for (const line of pdfWrap(s, size, CW - indent, bold)) {
+          if (y - lh < M + 20) newPage();
+          y -= lh;
+          text(line, M + indent, y, size, bold, rgb);
+        }
+        y -= gap;
+      };
+      // Couverture
+      let img = null;
+      if (coverDataUrl) {
+        const jpg = await toJpegDataUrl(coverDataUrl, 1200, 0.85);
+        const im = await loadImg(jpg);
+        if (im && /^data:image\/jpeg/.test(jpg)) img = { bytes: dataUrlToBytes(jpg), w: im.naturalWidth || im.width, h: im.naturalHeight || im.height };
+      }
+      ops.push(`0.06 0.47 0.34 rg 0 ${(H - 10).toFixed(2)} ${W.toFixed(2)} 10 re f`);
+      y = H - M - 20;
+      for (const line of pdfWrap(doc.titre || 'Document', 26, CW, true)) { y -= 34; text(line, M, y, 26, true, '0.06 0.30 0.24'); }
+      if (doc.sous_titre) { y -= 8; for (const line of pdfWrap(doc.sous_titre, 14, CW, false)) { y -= 20; text(line, M, y, 14, false, '0.35 0.40 0.47'); } }
+      if (img) {
+        const maxH = 380;
+        let w = CW, h = (img.h / img.w) * w;
+        if (h > maxH) { h = maxH; w = (img.w / img.h) * h; }
+        y -= 30 + h;
+        ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M + (CW - w) / 2).toFixed(2)} ${y.toFixed(2)} cm /Im1 Do Q`);
+      }
+      text(pdfText(`Réalisé avec BOUA AI — ${new Date().toLocaleDateString('fr-FR')}`), M, M, 10, false, '0.45 0.50 0.56');
+      newPage();
+      // Sections
+      (doc.sections || []).slice(0, 20).forEach((s) => {
+        if (y < M + 120) newPage();
+        y -= 10;
+        para(cleanMdLine(s.titre || ''), 16, true, '0.06 0.47 0.34', 0, 8);
+        (Array.isArray(s.paragraphes) ? s.paragraphes : [s.paragraphes]).filter(Boolean).forEach((p) => {
+          String(p).split(/\n+/).forEach((l) => {
+            const ln = cleanMdLine(l);
+            if (!ln) return;
+            if (/^[-*•]\s+/.test(l.trim())) para('• ' + ln.replace(/^[-*•]\s+/, ''), 11, false, undefined, 12, 3);
+            else para(ln, 11);
+          });
+        });
+        (Array.isArray(s.points) ? s.points : []).filter(Boolean).forEach((p) => para('• ' + cleanMdLine(p), 11, false, undefined, 12, 3));
+      });
+      newPage();
+      // Assemblage du fichier
+      const objs = [];
+      const add = (str) => { objs.push(str); return objs.length; };
+      const fontR = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+      const fontB = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+      let imgId = 0;
+      if (img) imgId = add({ head: `<< /Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.bytes.length} >>`, bytes: img.bytes });
+      const pagesId = objs.length + 1 + pages.length * 2;
+      const pageIds = [];
+      pages.forEach((p, i) => {
+        const content = p.join('\n') + `\nBT 0.55 0.58 0.62 rg /F1 9 Tf ${(W - M - 30).toFixed(2)} 30 Td (${i + 1} / ${pages.length}) Tj ET`;
+        const cId = add({ head: `<< /Length ${content.length} >>`, bytes: Uint8Array.from(content, (c) => c.charCodeAt(0) & 255) });
+        pageIds.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${fontR} 0 R /F2 ${fontB} 0 R >>${imgId ? ` /XObject << /Im1 ${imgId} 0 R >>` : ''} >> /Contents ${cId} 0 R >>`));
+      });
+      add(`<< /Type /Pages /Kids [${pageIds.map((x) => x + ' 0 R').join(' ')}] /Count ${pageIds.length} >>`);
+      const catalog = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+      const chunks = [];
+      let len = 0;
+      const push = (u8) => { chunks.push(u8); len += u8.length; };
+      const str = (s) => push(Uint8Array.from(s, (c) => c.charCodeAt(0) & 255));
+      str('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+      const offsets = [];
+      objs.forEach((o, i) => {
+        offsets.push(len);
+        if (typeof o === 'string') str(`${i + 1} 0 obj\n${o}\nendobj\n`);
+        else { str(`${i + 1} 0 obj\n${o.head}\nstream\n`); push(o.bytes); str('\nendstream\nendobj\n'); }
+      });
+      const xref = len;
+      str(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+      const out = new Uint8Array(len);
+      let p = 0;
+      chunks.forEach((c) => { out.set(c, p); p += c.length; });
+      return out;
+    }
+
+    /* ---------------- 📧 Gmail : connexion Google, boîte de réception, rédaction, envoi confirmé ---------------- */
+    // Retour de Google : le serveur renvoie vers #boua-oauth=gmail&account=…&blob=…&uid=…
+    let pendingOAuth = null;
+    window.addEventListener('hashchange', () => { captureOAuthReturn(); applyPendingOAuth(); });
+    captureOAuthReturn();
+    function captureOAuthReturn() {
+      try {
+        const h = String(location.hash || '').replace(/^#/, '');
+        if (!/^boua-oauth(-error)?=/.test(h)) return;
+        const p = new URLSearchParams(h);
+        pendingOAuth = p.get('boua-oauth-error') ? { error: p.get('boua-oauth-error') } : { plugin: p.get('boua-oauth'), account: p.get('account'), blob: p.get('blob'), uid: p.get('uid') };
+        history.replaceState(null, '', location.pathname + location.search); // retire le paquet de l'adresse
+      } catch (e) {}
+    }
+    function applyPendingOAuth() {
+      if (!pendingOAuth) return;
+      const o = pendingOAuth;
+      if (o.error) { pendingOAuth = null; showToast('📧 ' + o.error, 'error'); return; }
+      if (!cloud.user || cloud.user.isAnonymous) return; // on attend la connexion du compte BOUA
+      pendingOAuth = null;
+      if (o.uid !== cloud.user.uid || !PLUGINS[o.plugin] || !o.blob) { showToast('Connexion Gmail faite avec un autre compte BOUA : reconnectez-vous puis recommencez.', 'error'); return; }
+      pluginAddAccount(o.plugin, { key: String(o.account || 'compte'), blob: o.blob, account: o.account, uid: cloud.user.uid, at: Date.now() });
+      showToast(`📧 Gmail connecté (${o.account}) ✅`, 'success');
+      openEngineSettings('plugins');
+    }
+
+    /* Synchronisation des connexions (paquets chiffrés) entre vos appareils : users/{uid}.pluginVault */
+    let vaultTimer = null;
+    function pluginVaultPush() {
+      if (!cloud.user || cloud.user.isAnonymous || !cloud.db) return;
+      clearTimeout(vaultTimer);
+      vaultTimer = setTimeout(() => {
+        try {
+          const uid = cloud.user.uid;
+          const all = pluginStore();
+          const mine = {};
+          Object.keys(all).forEach((id) => {
+            const e = pluginEntry(all, id);
+            const acc = e.accounts.filter((a) => a.uid === uid);
+            if (acc.length || e.removed?.length) mine[id] = { accounts: acc, active: e.active, removed: (e.removed || []).slice(-20) };
+          });
+          userRef().set({ pluginVault: JSON.stringify({ v: 1, at: Date.now(), plugins: mine }).slice(0, 400000) }, { merge: true }).catch(() => {});
+        } catch (e) {}
+      }, 800);
+    }
+    async function pluginVaultPull() {
+      if (!cloud.user || cloud.user.isAnonymous || !cloud.db) return;
+      try {
+        const snap = await userRef().get();
+        const raw = snap.exists ? snap.data()?.pluginVault : '';
+        if (!raw) { pluginVaultPush(); return; }
+        const v = JSON.parse(raw);
+        const all = pluginStore();
+        const uid = cloud.user.uid;
+        Object.entries(v.plugins || {}).forEach(([id, ce]) => {
+          if (!PLUGINS[id]) return;
+          const e = pluginEntry(all, id);
+          const removed = new Set([...(e.removed || []), ...(ce.removed || [])]);
+          (ce.accounts || []).forEach((a) => {
+            if (a.uid !== uid || removed.has(a.key + '|' + a.at)) return;
+            const cur = e.accounts.find((x) => x.key === a.key && x.uid === uid);
+            if (!cur) e.accounts.push(a);
+            else if ((a.at || 0) > (cur.at || 0)) Object.assign(cur, a);
+          });
+          e.accounts = e.accounts.filter((a) => !removed.has(a.key + '|' + a.at));
+          e.removed = [...removed].slice(-20);
+          if (!e.active && ce.active) e.active = ce.active;
+          all[id] = e;
+        });
+        localStorage.setItem(PLUGIN_STORE, JSON.stringify(all));
+        if (document.getElementById('engine-settings-modal')?.classList.contains('open')) renderPluginsSection();
+      } catch (e) {}
+    }
+
+    function gmailStatusSetup(out, err) {
+      out.innerHTML = `<div class="es-note">⚙️ ${escapeHtml(err)}<br><br><b>Guide rapide (une seule fois) :</b><br>
+        1. <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener">Activer l’API Gmail ↗</a> dans votre projet Google Cloud (ex. <code>boui-ia</code>).<br>
+        2. <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Écran de consentement ↗</a> : nom « BOUA AI », votre e-mail, public « Externe », puis publiez l’application (« En production »).<br>
+        3. <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Créer un ID client OAuth ↗</a> type « Application Web », URI de redirection : <code>${escapeHtml(location.origin.startsWith('http') && !location.origin.includes('androidplatform') ? location.origin : 'https://boua-ia.vercel.app')}/api/chat</code><br>
+        4. Dans Vercel → Environment Variables : <code>GOOGLE_OAUTH_CLIENT_ID</code> et <code>GOOGLE_OAUTH_CLIENT_SECRET</code>, puis Redeploy.</div>`;
+    }
+    async function gmailConnect(out) {
+      if (window.AndroidBridge || /appassets\.androidplatform\.net/.test(location.host)) {
+        out.innerHTML = '<div class="es-note">📱 Google n’autorise pas la connexion Gmail à l’intérieur d’une application. Connectez Gmail une fois depuis le <b>site</b> https://boua-ia.vercel.app (même compte BOUA) : la connexion apparaîtra ensuite ici automatiquement.</div>';
+        return;
+      }
+      out.innerHTML = '<div class="es-info">⏳ Ouverture de Google…</div>';
+      try {
+        const d = await pluginCall({ mode: 'plugin-oauth-start', plugin: 'gmail' });
+        location.href = d.url;
+      } catch (err) {
+        if (/GOOGLE_OAUTH_CLIENT_ID/.test(err.message)) gmailStatusSetup(out, err.message);
+        else out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function gmailInboxHtml(items, key) {
+      if (!items.length) return '<div class="es-info">Aucun e-mail.</div>';
+      return '<div class="gm-list">' + items.map((m) => `<div class="gm-item${m.unread ? ' gm-unread' : ''}"><div class="gm-from">${escapeHtml(m.from)}</div><div class="gm-subj">${escapeHtml(m.subject)}</div><div class="gm-snip">${escapeHtml(m.snippet)}</div><div class="ag-acts"><button type="button" data-gm-read="${escapeHtml(m.id)}" data-key="${escapeHtml(key || '')}">📖 Lire</button></div><div data-gm-body="${escapeHtml(m.id)}"></div></div>`).join('') + '</div>';
+    }
+    async function gmailRead(id, key, box) {
+      box.innerHTML = '<div class="es-info">⏳ Ouverture…</div>';
+      try {
+        const d = await pluginAction('gmail', 'read', { id }, key || undefined);
+        box.innerHTML = `<pre class="gm-body">${escapeHtml(d.body || '(vide)')}</pre><div class="ag-acts"><button type="button" class="pri" data-gm-reply="${escapeHtml(id)}">↩ Répondre avec BOUA</button></div>`;
+        box.querySelector('[data-gm-reply]')._mail = { ...d, key };
+      } catch (err) { box.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+
+    function ensureComposeModal() {
+      let m = document.getElementById('gmail-compose');
+      if (m) return m;
+      m = document.createElement('div');
+      m.id = 'gmail-compose';
+      m.className = 'bm-overlay';
+      m.setAttribute('role', 'dialog');
+      m.setAttribute('aria-modal', 'true');
+      document.body.appendChild(m);
+      m.addEventListener('click', async (e) => {
+        if (e.target === m || e.target.closest('[data-gc-close]')) { m.classList.remove('open'); return; }
+        if (e.target.closest('[data-gc-ai]')) return gmailAiWrite();
+        if (e.target.closest('[data-gc-draft]')) return gmailSubmit('draft');
+        if (e.target.closest('[data-gc-send]')) return gmailSubmit('ask');
+        if (e.target.closest('[data-gc-confirm]')) return gmailSubmit('send');
+        if (e.target.closest('[data-gc-back]')) { document.getElementById('gc-confirm').hidden = true; document.getElementById('gc-form').hidden = false; }
+      });
+      return m;
+    }
+    function openComposeDialog(pre = {}) {
+      const list = pluginAccounts('gmail');
+      if (!list.length) { showToast('Connectez d’abord Gmail dans ⚙️ Paramètres → Plugins.', 'error'); openEngineSettings('plugins'); return; }
+      const m = ensureComposeModal();
+      const act = pluginGet('gmail', pre.key);
+      m._ctx = { threadId: pre.threadId || '', inReplyTo: pre.inReplyTo || '', original: pre.original || '' };
+      m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>✉️ Écrire un e-mail</h2><button type="button" class="es-x" data-gc-close aria-label="Fermer">✕</button></div><div class="es-body">
+        <div id="gc-form">
+          <label class="pl-lab">De<select id="gc-from" class="pl-sel">${list.map((a) => `<option value="${escapeHtml(a.key)}" ${a.key === act.key ? 'selected' : ''}>${escapeHtml(a.account)}</option>`).join('')}</select></label>
+          <label class="pl-lab">À<input id="gc-to" class="pl-input" placeholder="adresse@exemple.com (plusieurs : séparez par des virgules)" value="${escapeHtml(pre.to || '')}"></label>
+          <label class="pl-lab">Cc (facultatif)<input id="gc-cc" class="pl-input" value="${escapeHtml(pre.cc || '')}"></label>
+          <label class="pl-lab">Objet<input id="gc-subject" class="pl-input" value="${escapeHtml(pre.subject || '')}"></label>
+          <label class="pl-lab">Message<textarea id="gc-body" class="pl-input gm-ta" rows="9">${escapeHtml(pre.body || '')}</textarea></label>
+          <div class="es-acts"><input id="gc-ai-ask" class="pl-input" placeholder="✨ Dites à BOUA quoi écrire (ex. relance polie pour le devis)" value="${escapeHtml(pre.ask || '')}"><button type="button" data-gc-ai>✨ Rédiger</button></div>
+          <div class="es-acts"><button type="button" class="pri" data-gc-send>📤 Envoyer…</button><button type="button" data-gc-draft>💾 Enregistrer en brouillon</button><button type="button" data-gc-close>Annuler</button></div>
+        </div>
+        <div id="gc-confirm" hidden></div>
+        <div id="gc-log"></div></div></div>`;
+      m.classList.add('open');
+    }
+    async function gmailAiWrite() {
+      const ask = document.getElementById('gc-ai-ask').value.trim();
+      const log = document.getElementById('gc-log');
+      const ctx = document.getElementById('gmail-compose')._ctx || {};
+      if (!ask && !ctx.original) { log.innerHTML = '<div class="es-info">Écrivez d’abord ce que BOUA doit rédiger.</div>'; return; }
+      log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
+      try {
+        const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `${ctx.original ? `E-MAIL REÇU AUQUEL RÉPONDRE :\n${ctx.original.slice(0, 6000)}\n\n` : ''}CONSIGNE : ${ask || 'Rédige une réponse polie et adaptée.'}\nObjet actuel : ${document.getElementById('gc-subject').value}\nSignature : ${cloud.user?.displayName || ''}` }] }], systemInstruction: 'Tu rédiges des e-mails professionnels clairs et courtois, dans la langue de la consigne (ou de l’e-mail reçu). N’invente aucun prix, date ou engagement absent de la consigne : écris [à compléter]. Réponds UNIQUEMENT avec ce JSON entre balises : <mail>{"objet":"…","message":"…"}</mail>', speed: 'fast', lang: state.lang, maxTokens: 2000, temperature: 0.5, engine: 'auto', task: 'chat', noSearch: true });
+        const mm = txt.match(/<mail>([\s\S]*?)<\/mail>/i) || txt.match(/(\{[\s\S]*"message"[\s\S]*\})/);
+        const j = mm ? JSON.parse(mm[1]) : { message: txt };
+        if (j.objet && !document.getElementById('gc-subject').value) document.getElementById('gc-subject').value = j.objet;
+        document.getElementById('gc-body').value = String(j.message || '').trim();
+        log.innerHTML = '<div class="es-info">✅ Brouillon rédigé : relisez et complétez les [à compléter] avant d’envoyer.</div>';
+      } catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+    async function gmailSubmit(kind) {
+      const key = document.getElementById('gc-from').value;
+      const ctx = document.getElementById('gmail-compose')._ctx || {};
+      const args = { to: document.getElementById('gc-to').value.trim(), cc: document.getElementById('gc-cc').value.trim(), subject: document.getElementById('gc-subject').value.trim(), body: document.getElementById('gc-body').value, threadId: ctx.threadId, inReplyTo: ctx.inReplyTo };
+      const log = document.getElementById('gc-log');
+      if (!args.to) { log.innerHTML = '<div class="es-info">Indiquez au moins un destinataire.</div>'; return; }
+      if (kind === 'ask') {
+        // Étape de confirmation : on montre exactement ce qui part, et à qui
+        const c = document.getElementById('gc-confirm');
+        c.innerHTML = `<div class="es-note"><b>Vérifiez avant l’envoi :</b><br>De : ${escapeHtml(pluginGet('gmail', key)?.account || '')}<br>À : <b>${escapeHtml(args.to)}</b>${args.cc ? `<br>Cc : ${escapeHtml(args.cc)}` : ''}<br>Objet : ${escapeHtml(args.subject || '(sans objet)')}</div><pre class="gm-body">${escapeHtml(args.body)}</pre>${/\[à compléter\]/i.test(args.body) ? '<div class="es-note">⚠️ Le message contient encore « [à compléter] ».</div>' : ''}<div class="es-acts"><button type="button" class="pri" data-gc-confirm>✅ Oui, envoyer</button><button type="button" data-gc-back>✏️ Modifier</button></div>`;
+        c.hidden = false;
+        document.getElementById('gc-form').hidden = true;
+        return;
+      }
+      log.innerHTML = `<div class="es-info">⏳ ${kind === 'send' ? 'Envoi…' : 'Enregistrement…'}</div>`;
+      try {
+        const d = await pluginAction('gmail', kind, { ...args, ...(kind === 'send' ? { confirm: true } : {}) }, key);
+        log.innerHTML = `<div class="es-note">✅ ${escapeHtml(d.message)}</div>`;
+        document.getElementById('gc-confirm').hidden = true;
+        showToast(kind === 'send' ? '📤 E-mail envoyé' : '💾 Brouillon enregistré dans Gmail', 'success');
+        const chat = getActiveChat();
+        if (chat && kind === 'send') { chat.messages.push({ role: 'assistant', content: `📧 ${d.message}\n\n**Objet :** ${args.subject || '(sans objet)'}` }); persistChats(); renderMessages(); }
+        setTimeout(() => document.getElementById('gmail-compose')?.classList.remove('open'), 1200);
+      } catch (err) {
+        log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`;
+        document.getElementById('gc-confirm').hidden = true;
+        document.getElementById('gc-form').hidden = false;
+      }
+    }
+    document.addEventListener('click', (e) => {
+      const r = e.target.closest?.('[data-gm-read]');
+      if (r) { const box = r.closest('.gm-item')?.querySelector('[data-gm-body]'); if (box) gmailRead(r.dataset.gmRead, r.dataset.key, box); return; }
+      const rep = e.target.closest?.('[data-gm-reply]');
+      if (rep && rep._mail) {
+        const d = rep._mail;
+        document.getElementById('engine-settings-modal')?.classList.remove('open');
+        openComposeDialog({ key: d.key, to: (d.from.match(/<([^>]+)>/) || [, d.from])[1], subject: /^re:/i.test(d.subject) ? d.subject : `Re: ${d.subject || ''}`, threadId: d.threadId, inReplyTo: d.messageId, original: `De : ${d.from}\nObjet : ${d.subject}\n\n${d.body}`, ask: 'Réponds poliment à cet e-mail.' });
+      }
+    });
+
+    /* Depuis la discussion : « mes derniers e-mails », « écris un e-mail à … » */
+    async function gmailChatIntent(chat, q) {
+      const t = String(q || '').toLowerCase();
+      const isInbox = /\b(mes|derniers?|nouveaux|lis|lire|v[ée]rifie|montre)\b[^.?!]{0,30}\b(e-?mails?|mails?|courriels?|messages gmail|bo[iî]te de r[ée]ception)\b/.test(t);
+      const isWrite = /(?<!\p{L})([ée]cri[st]|r[ée]dige[rz]?|envoie|envoyer|pr[ée]pare[rz]?)(?!\p{L})[^.?!]{0,25}(?<!\p{L})(e-?mail|mail|courriel)(?!\p{L})/u.test(t);
+      if (!isInbox && !isWrite) return false;
+      if (!pluginAccounts('gmail').length) {
+        if (isWrite) return false; // sans Gmail, BOUA rédige simplement l'e-mail dans la discussion
+        chat.messages.push({ role: 'assistant', content: '📧 Gmail n’est pas encore connecté. Ouvrez **⚙️ Paramètres → Plugins → Gmail** et appuyez sur « Se connecter avec Google ».' });
+        return true;
+      }
+      if (isWrite) {
+        const to = (q.match(/[^\s<>(),;:"]+@[^\s<>(),;:"]+\.[a-z]{2,}/i) || [''])[0];
+        chat.messages.push({ role: 'assistant', content: '✉️ J’ouvre la fenêtre d’e-mail avec un brouillon rédigé par BOUA. **Rien ne part sans votre confirmation** : relisez, complétez, puis appuyez sur « Envoyer… ».' });
+        openComposeDialog({ to, ask: q });
+        setTimeout(() => gmailAiWrite(), 50);
+        return true;
+      }
+      try {
+        const d = await pluginAction('gmail', 'inbox', { max: 10, q: /non lus?|nouveaux/.test(t) ? 'in:inbox is:unread' : 'in:inbox' });
+        chat.messages.push({ role: 'assistant', content: `📥 **Vos derniers e-mails** (${d.account || ''})\n\n${d.items.map((m) => `- ${m.unread ? '🔵 ' : ''}**${m.subject}** — ${m.from}\n  _${m.snippet}_`).join('\n') || '_Aucun e-mail._'}\n\nPour lire ou répondre : **⚙️ Paramètres → Plugins → Gmail → 📥 Boîte de réception**.` });
+      } catch (err) {
+        chat.messages.push({ role: 'assistant', isError: true, content: `❌ Gmail : ${err.message}` });
+      }
+      return true;
     }
 
     async function bouaCloudFetch(body, signal) {
@@ -6019,8 +6792,10 @@ contenu complet du document
     function chatFromCloud(id, data, existing) {
       const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
       const localImages = new Map();
+      const localAgency = new Map();
       (existing?.messages || []).forEach((m) => {
         if (m.generatedImage) localImages.set(m.content, m.generatedImage);
+        if (m.agency) localAgency.set(String(m.content || '').slice(0, CLOUD_LIMITS.MAX_MSG_CHARS), m.agency);
       });
       return {
         id,
@@ -6040,6 +6815,7 @@ contenu complet du document
           if (Array.isArray(m.sources)) msg.sources = m.sources.filter((s) => /^https?:\/\//i.test(s?.uri || '')).map((s) => ({ uri: str(s.uri, 2000), title: str(s.title, 300) }));
           if (Array.isArray(m.kbSources)) msg.kbSources = m.kbSources.map((x) => str(x, 120));
           if (m.hadImage && localImages.has(msg.content)) msg.generatedImage = localImages.get(msg.content);
+          if (localAgency.has(msg.content)) msg.agency = localAgency.get(msg.content); // le projet Agence reste sur l'appareil
           return msg;
         }),
       };
@@ -6340,6 +7116,8 @@ contenu complet du document
       updateEngineBadgesUI();
       await fullSync();
       subscribeRealtime();
+      await pluginVaultPull();
+      applyPendingOAuth();
       updateEngineBadgesUI();
       if (!state.isLoading) renderMessages();
     }
@@ -6510,9 +7288,10 @@ contenu complet du document
 
     function renderModesBar() {
       const dict = I18N[state.lang];
-      const modeKeys = ['assistant', 'builder', 'video', 'image', 'maths', 'search', 'redaction'];
+      const modeKeys = ['assistant', 'agence', 'builder', 'video', 'image', 'maths', 'search', 'redaction'];
       const modeIcons = {
         assistant: '✨',
+        agence: '🏢',
         builder: '📱',
         video: '🎬',
         image: '🎨',
@@ -6871,8 +7650,8 @@ contenu complet du document
                 ${thinkHtml}
                 ${imgHtml}
                 ${videoHtml}
-                ${filesBtnHtml}
-                <div id="msg-body-${idx}" class="markdown-body text-sm break-words">${renderMarkdown(parsed.displayMd)}</div>
+                ${m.agency ? agencyHtml(m, idx) : filesBtnHtml}
+                ${m.agency ? `<div id="msg-body-${idx}" hidden></div>` : `<div id="msg-body-${idx}" class="markdown-body text-sm break-words">${renderMarkdown(parsed.displayMd)}</div>`}
                 ${
                   m.needsLogin && !cloud.user
                     ? `<button type="button" data-open-account class="mt-3 w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold">🔐 ${escapeHtml((I18N[state.lang] || I18N.fr).loginCta || 'Se connecter gratuitement')}</button>`
@@ -7347,8 +8126,14 @@ contenu complet du document
       const contextMessages = buildContextMessages(chat.messages);
 
       try {
+        // 🏢 Mode Agence : le chef de projet prépare le plan de l'équipe
+        if (state.mode === 'agence' && !opts.videoSb && !opts.compare) {
+          await runAgencyProject(chat, queryText, signal);
+          return;
+        }
         // Plugins : « publie mon site », « mes dépôts GitHub »…
         if (!opts.videoSb && !opts.compare && (await pluginChatIntent(chat, queryText))) return;
+        if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && (await gmailChatIntent(chat, queryText))) return;
         // v14 : « Dessine… », « Fais une vidéo… » écrits dans n'importe quel mode
         const creative = opts.videoSb ? 'video' : opts.compare ? null : state.mode === 'image' ? 'image' : state.mode === 'video' ? 'video' : state.mode === 'builder' || state.mode === 'maths' ? null : detectCreativeIntent(queryText);
         if (creative === 'video') {
