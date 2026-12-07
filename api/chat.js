@@ -20,6 +20,7 @@
  *   GEMINI_IMAGE_MODEL  (facultatif)  forcer un modèle d'image précis
  *   FIREBASE_PROJECT_ID (facultatif)  par défaut : boui-ia
  *   ALLOWED_ORIGINS     (facultatif)  domaines autorisés en plus, séparés par des virgules
+ *   GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET (facultatif) plugin Gmail (adresse de retour : https://<site>/api/chat)
  *   BOUA_PLUGIN_SECRET  (conseillé)   phrase secrète longue qui chiffre les jetons des plugins (GitHub, Vercel…)
  *   BOUA_ADMIN_EMAILS   (facultatif)  e-mails administrateurs (virgules) : voient le solde DeepSeek et peuvent tester les moteurs dans ⚙️ Paramètres
  */
@@ -450,7 +451,7 @@ async function timedFetch(url, ms, init = {}) {
  *   par un autre compte. Clé de chiffrement : BOUA_PLUGIN_SECRET (sinon dérivée des clés serveur).
  * - Toute action qui écrit (publier, déployer, SQL de modification) exige confirm:true.
  * ===================================================================================== */
-const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify'];
+const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify', 'gmail'];
 const bytesToB64 = (bytes) => { let s = ''; const a = new Uint8Array(bytes); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToBytes = (str) => { const t = String(str).replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/'); const s = atob(t + '='.repeat((4 - (t.length % 4)) % 4)); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
 const b64u = { enc: (bytes) => bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: b64ToBytes };
@@ -585,6 +586,7 @@ const SQL_READONLY = (q) => /^\s*(select|with|show|explain)\b/i.test(q) && !/\b(
 
 async function runPluginAction(plugin, token, account, action, a) {
   const needConfirm = () => { if (a.confirm !== true) { const e = new Error('Confirmation requise.'); e.status = 428; throw e; } };
+  if (plugin === 'gmail') return gmailAction(token, account, action, a, needConfirm);
   if (plugin === 'github') {
     if (action === 'repos') {
       const r = await GH(token, '/user/repos?sort=updated&per_page=30');
@@ -653,13 +655,167 @@ async function runPluginAction(plugin, token, account, action, a) {
   throw new Error('Action inconnue pour ce plugin.');
 }
 
-async function handlePluginMode(body, user, isGuest, origin) {
+/* =====================================================================================
+ * 📧 PLUGIN GMAIL (connexion officielle Google, OAuth 2.0)
+ * Variables Vercel : GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
+ * Adresse de retour à déclarer chez Google : https://<votre-site>/api/chat
+ * Le jeton de longue durée (refresh token) est renvoyé CHIFFRÉ et lié au compte BOUA ;
+ * il n'est jamais stocké en clair, ni sur le serveur, ni dans le navigateur.
+ * Envoyer un e-mail exige confirm:true (aucun envoi automatique).
+ * ===================================================================================== */
+const GMAIL_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose'];
+const googleOAuthReady = () => Boolean(env('GOOGLE_OAUTH_CLIENT_ID') && env('GOOGLE_OAUTH_CLIENT_SECRET'));
+const gAccessCache = new Map(); // refresh token (empreinte) → { token, exp }
+
+async function sha256Hex(s) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function googleAccessToken(refresh) {
+  const k = await sha256Hex(refresh);
+  const c = gAccessCache.get(k);
+  if (c && c.exp > Date.now() + 60000) return c.token;
+  const r = await timedFetch('https://oauth2.googleapis.com/token', 15000, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: env('GOOGLE_OAUTH_CLIENT_ID'), client_secret: env('GOOGLE_OAUTH_CLIENT_SECRET'), refresh_token: refresh, grant_type: 'refresh_token' }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    const e = new Error(j.error === 'invalid_grant' ? 'Accès Gmail expiré ou retiré : reconnectez Gmail.' : 'Google refuse la connexion Gmail.');
+    e.status = j.error === 'invalid_grant' ? 401 : 502;
+    throw e;
+  }
+  gAccessCache.set(k, { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3000) * 1000 });
+  if (gAccessCache.size > 500) gAccessCache.delete(gAccessCache.keys().next().value);
+  return j.access_token;
+}
+const GM = async (refresh, path, o = {}) => apiCall('https://gmail.googleapis.com/gmail/v1/users/me', await googleAccessToken(refresh), path, o);
+
+function gmailHeader(msg, name) {
+  return (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+}
+function gmailBodyText(payload) {
+  const dec = (d) => { try { return new TextDecoder().decode(b64ToBytes(d)); } catch (e) { return ''; } };
+  let plain = '';
+  let html = '';
+  const walk = (p) => {
+    if (!p) return;
+    if (p.mimeType === 'text/plain' && p.body?.data && !plain) plain = dec(p.body.data);
+    else if (p.mimeType === 'text/html' && p.body?.data && !html) html = dec(p.body.data);
+    (p.parts || []).forEach(walk);
+  };
+  walk(payload);
+  if (plain) return plain;
+  return html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, '').replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\n{3,}/g, '\n\n').trim();
+}
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
+function cleanRecipients(v) {
+  const list = (Array.isArray(v) ? v : String(v || '').split(/[,;]/)).map((x) => String(x).trim()).filter(Boolean);
+  const bad = list.filter((x) => !EMAIL_RE.test(x.replace(/^.*<([^>]+)>$/, '$1')));
+  if (bad.length) throw new Error(`Adresse invalide : ${bad[0]}`);
+  return list;
+}
+const mimeWord = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${utf8ToB64(s)}?=`);
+function buildRawEmail(from, a) {
+  const to = cleanRecipients(a.to);
+  const cc = cleanRecipients(a.cc || []);
+  if (!to.length) throw new Error('Destinataire manquant.');
+  if (to.length + cc.length > 20) throw new Error('20 destinataires maximum par e-mail (pas d’envoi en masse).');
+  const subject = String(a.subject || '').replace(/[\r\n]+/g, ' ').slice(0, 250);
+  const body = String(a.body || '').slice(0, 100000);
+  const lines = [`From: ${from}`, `To: ${to.join(', ')}`];
+  if (cc.length) lines.push(`Cc: ${cc.join(', ')}`);
+  lines.push(`Subject: ${mimeWord(subject)}`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64');
+  if (a.inReplyTo) lines.push(`In-Reply-To: ${String(a.inReplyTo).replace(/[\r\n]/g, '')}`, `References: ${String(a.inReplyTo).replace(/[\r\n]/g, '')}`);
+  const raw = lines.join('\r\n') + '\r\n\r\n' + utf8ToB64(body).replace(/(.{76})/g, '$1\r\n');
+  return { raw: utf8ToB64(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), to, cc, subject };
+}
+
+async function gmailAction(refresh, account, action, a, needConfirm) {
+  if (action === 'inbox') {
+    const q = String(a.q || 'in:inbox').slice(0, 300);
+    const max = Math.min(Math.max(Number(a.max) || 10, 1), 25);
+    const list = await GM(refresh, `/messages?maxResults=${max}&q=${encodeURIComponent(q)}`);
+    const items = await Promise.all((list.messages || []).map(async (m) => {
+      const d = await GM(refresh, `/messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`);
+      return { id: d.id, threadId: d.threadId, from: gmailHeader(d, 'From'), subject: gmailHeader(d, 'Subject') || '(sans objet)', date: gmailHeader(d, 'Date'), snippet: String(d.snippet || '').slice(0, 220), unread: (d.labelIds || []).includes('UNREAD') };
+    }));
+    return { ok: true, account, items };
+  }
+  if (action === 'read') {
+    const id = String(a.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 40);
+    const d = await GM(refresh, `/messages/${id}?format=full`);
+    return { ok: true, id: d.id, threadId: d.threadId, from: gmailHeader(d, 'From'), to: gmailHeader(d, 'To'), subject: gmailHeader(d, 'Subject'), date: gmailHeader(d, 'Date'), messageId: gmailHeader(d, 'Message-ID') || gmailHeader(d, 'Message-Id'), body: gmailBodyText(d.payload).slice(0, 30000) };
+  }
+  if (action === 'draft' || action === 'send') {
+    if (action === 'send') needConfirm();
+    const m = buildRawEmail(account, a);
+    const message = { raw: m.raw, ...(a.threadId ? { threadId: String(a.threadId).replace(/[^A-Za-z0-9]/g, '') } : {}) };
+    if (action === 'draft') {
+      const d = await GM(refresh, '/drafts', { method: 'POST', body: { message } });
+      return { ok: true, id: d.id, message: `Brouillon enregistré dans Gmail (« ${m.subject || 'sans objet'} »).` };
+    }
+    const s = await GM(refresh, '/messages/send', { method: 'POST', body: message });
+    return { ok: true, id: s.id, message: `E-mail envoyé à ${m.to.join(', ')}${m.cc.length ? ` (copie : ${m.cc.join(', ')})` : ''}.` };
+  }
+  throw new Error('Action Gmail inconnue.');
+}
+
+/** Lien de connexion Google (appelé par un utilisateur BOUA connecté) */
+async function gmailOAuthStart(req, user) {
+  if (!googleOAuthReady()) return { ok: false, error: 'Gmail n’est pas encore configuré sur le serveur : ajoutez GOOGLE_OAUTH_CLIENT_ID et GOOGLE_OAUTH_CLIENT_SECRET dans Vercel (voir le guide dans Paramètres).', setup: true };
+  const self = new URL(req.url).origin;
+  const state = await sealPlugin({ p: 'oauth-gmail', u: user.sub, exp: Date.now() + 15 * 60 * 1000 });
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: env('GOOGLE_OAUTH_CLIENT_ID'), redirect_uri: `${self}/api/chat`, response_type: 'code', scope: GMAIL_SCOPES.join(' '),
+    access_type: 'offline', prompt: 'consent select_account', include_granted_scopes: 'true', state,
+  });
+  return { ok: true, url, redirectUri: `${self}/api/chat` };
+}
+
+/** Retour de Google : échange du code, puis renvoi vers BOUA avec le paquet chiffré */
+async function gmailOAuthCallback(req) {
+  const u = new URL(req.url);
+  const self = u.origin;
+  const back = (hash) => new Response(null, { status: 302, headers: { Location: `${self}/#${hash}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  const fail = (msg) => back(`boua-oauth-error=${encodeURIComponent(msg)}`);
+  if (u.searchParams.get('error')) return fail(u.searchParams.get('error') === 'access_denied' ? 'Connexion Gmail annulée.' : 'Google a refusé la connexion.');
+  const st = await openPlugin(u.searchParams.get('state') || '');
+  if (!st || st.p !== 'oauth-gmail' || st.exp < Date.now()) return fail('Lien de connexion expiré : recommencez depuis BOUA.');
+  if (!googleOAuthReady()) return fail('Gmail n’est pas configuré sur le serveur.');
+  try {
+    const r = await timedFetch('https://oauth2.googleapis.com/token', 15000, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code: u.searchParams.get('code') || '', client_id: env('GOOGLE_OAUTH_CLIENT_ID'), client_secret: env('GOOGLE_OAUTH_CLIENT_SECRET'), redirect_uri: `${self}/api/chat`, grant_type: 'authorization_code' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.refresh_token) return fail(j.refresh_token === undefined && r.ok ? 'Google n’a pas donné d’accès durable : retirez BOUA AI de vos applications Google (myaccount.google.com/permissions) puis reconnectez.' : 'Échange avec Google impossible.');
+    const scopes = String(j.scope || '');
+    if (!scopes.includes('gmail.compose') || !scopes.includes('gmail.readonly')) return fail('Toutes les autorisations Gmail n’ont pas été cochées : recommencez et cochez les cases demandées.');
+    const prof = await apiCall('https://gmail.googleapis.com/gmail/v1/users/me', j.access_token, '/profile');
+    const email = String(prof.emailAddress || '').toLowerCase();
+    const blob = await sealPlugin({ p: 'gmail', t: j.refresh_token, u: st.u, a: email, at: Date.now() });
+    return back(`boua-oauth=gmail&account=${encodeURIComponent(email)}&blob=${encodeURIComponent(blob)}&uid=${encodeURIComponent(st.u)}`);
+  } catch (e) {
+    return fail('Connexion Gmail impossible pour le moment.');
+  }
+}
+
+async function handlePluginMode(body, user, isGuest, origin, req) {
   const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
   if (isGuest) return json({ ok: false, error: 'Connectez-vous avec un compte (Google ou e-mail) pour utiliser les plugins.' }, 403);
   const plugin = String(body.plugin || '');
   if (!PLUGIN_IDS.includes(plugin)) return json({ ok: false, error: 'Plugin inconnu.' }, 400);
   try {
+    if (body.mode === 'plugin-oauth-start') {
+      if (plugin !== 'gmail') return json({ ok: false, error: 'Connexion non disponible pour ce plugin.' }, 400);
+      const r = await gmailOAuthStart(req, user);
+      return json(r, r.ok ? 200 : 503);
+    }
     if (body.mode === 'plugin-connect') {
+      if (plugin === 'gmail') return json({ ok: false, error: 'Gmail se connecte avec le bouton « Se connecter avec Google ».' }, 400);
       const token = String(body.token || '').trim();
       if (token.length < 10 || token.length > 400 || /\s/.test(token)) return json({ ok: false, error: 'Jeton invalide : copiez-le en entier, sans espace.' }, 400);
       const who = await pluginWhoAmI(plugin, token);
@@ -1050,12 +1206,15 @@ export default async function handler(req) {
   const origin = allowedOrigin(req);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
   if (req.method === 'GET') {
+    // Retour de la connexion Google (Gmail)
+    const gu = new URL(req.url);
+    if (gu.searchParams.has('state') && (gu.searchParams.has('code') || gu.searchParams.has('error'))) return gmailOAuthCallback(req);
     // Diagnostic sans secret : https://boua-ia.vercel.app/api/chat
     const keys = geminiKeys();
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 37, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 38, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1101,7 +1260,7 @@ export default async function handler(req) {
   }
 
   /* ---------- 🔌 Plugins (GitHub, Vercel, Supabase, Netlify) ---------- */
-  if (body.mode === 'plugin-connect' || body.mode === 'plugin-action') return handlePluginMode(body, user, isGuest, origin);
+  if (body.mode === 'plugin-connect' || body.mode === 'plugin-action' || body.mode === 'plugin-oauth-start') return handlePluginMode(body, user, isGuest, origin, req);
 
   /* ---------- Paramètres : état des moteurs IA (aucune clé n'est jamais renvoyée) ---------- */
   if (body.mode === 'engines-status') {
@@ -1118,7 +1277,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 37, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 38, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -1932,4 +2091,3 @@ export default async function handler(req) {
     },
   });
 }
-
