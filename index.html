@@ -300,6 +300,14 @@
         .gm-snip{font-size:12px;color:#64748b}
         .gm-body{white-space:pre-wrap;font-family:inherit;font-size:12.5px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;max-height:300px;overflow:auto;margin-top:8px;color:#0f172a}
         .gm-ta{min-height:160px;resize:vertical;font-family:inherit}
+        .au-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+        .au-tabs button{font-size:12.5px;font-weight:600;border-radius:999px;padding:6px 12px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;cursor:pointer}
+        .au-tabs button.on{background:#059669;border-color:#059669;color:#fff}
+        .bm-box .es-row{border:1px solid #e2e8f0;border-radius:14px;padding:12px;margin-bottom:10px}
+        .bm-box .es-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+        .bm-box .es-name{font-weight:700}
+        .bm-box .es-badge{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+        .bm-box .ok{background:#dcfce7;color:#166534}.bm-box .off{background:#f1f5f9;color:#64748b}
     </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
@@ -386,6 +394,15 @@
             <span data-i18n="brainBtn" class="truncate">Cerveau IA (Mémoire, Savoirs, Agents)</span>
           </span>
           <span id="brain-badge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">0</span>
+        </button>
+
+        <button
+          id="btn-sidebar-auto"
+          type="button"
+          class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-800/60 border border-zinc-700 text-zinc-100 hover:bg-zinc-800 transition"
+        >
+          <span class="shrink-0">🤖</span>
+          <span class="truncate">Automatisations — tâches programmées</span>
         </button>
 
         <button
@@ -5476,6 +5493,237 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       return true;
     }
 
+    /* ---------------- ⚙️ AUTOMATISATIONS : tâches programmées (tournent même téléphone éteint) ---------------- */
+    const AUTO_DAYS = ['', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+    const AUTO_TEMPLATES = [
+      { icon: '📰', title: 'Revue de presse du matin', kind: 'report', web: true, prompt: 'Fais-moi une revue de presse courte des actualités importantes du jour au Mali et en Espagne (5 points maximum chacun), avec les sources.', freq: { type: 'daily', hour: 8 } },
+      { icon: '✍️', title: 'Posts réseaux sociaux de la semaine', kind: 'report', web: false, prompt: 'Écris 3 posts Facebook courts et accrocheurs pour BOUA Trans (transport national en Espagne et international en Europe), avec emojis et un appel à demander un devis.', freq: { type: 'weekly', weekday: 1, hour: 9 } },
+      { icon: '⛽', title: 'Veille prix du gazole', kind: 'report', web: true, prompt: 'Donne le prix moyen actuel du gazole en Espagne et son évolution récente, en 5 lignes, avec les sources.', freq: { type: 'weekly', weekday: 1, hour: 7 } },
+      { icon: '⏰', title: 'Rappel', kind: 'reminder', web: false, prompt: 'Rappel : vérifier les factures et relancer les devis en attente.', freq: { type: 'weekly', weekday: 5, hour: 9 } },
+    ];
+    let autoState = { items: [], results: [], tab: 'list', edit: null, setup: false };
+
+    async function autoCall(body) {
+      if (!cloud.user || cloud.user.isAnonymous) throw new Error('Connectez-vous à un compte BOUA pour utiliser les automatisations.');
+      const token = await cloud.user.getIdToken();
+      const res = await fetch(bouaCloudUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+      let d = {};
+      try { d = await res.json(); } catch (e) { d = { ok: false, error: 'Réponse illisible du serveur.' }; }
+      if (!res.ok || d.ok === false) {
+        const e = new Error(typeof d.error === 'string' ? d.error : d.error?.message || (res.status === 404 ? 'Serveur BOUA pas encore mis à jour (version 39 requise).' : `Erreur ${res.status}`));
+        e.needConfirm = d.needConfirm; e.setup = d.setup; throw e;
+      }
+      return d;
+    }
+    function autoFreqText(f) {
+      const h = `${String(f.hour).padStart(2, '0')}h${String(f.minute || 0).padStart(2, '0')}`;
+      if (f.type === 'weekdays') return `du lundi au vendredi à ${h}`;
+      if (f.type === 'weekly') return `chaque ${AUTO_DAYS[f.weekday || 1]} à ${h}`;
+      if (f.type === 'monthly') return `le ${f.day || 1} de chaque mois à ${h}`;
+      return `tous les jours à ${h}`;
+    }
+    const autoDate = (t) => (t && t < 1e15 ? new Date(t).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+
+    function ensureAutoModal() {
+      let m = document.getElementById('auto-modal');
+      if (m) return m;
+      m = document.createElement('div');
+      m.id = 'auto-modal';
+      m.className = 'bm-overlay';
+      m.setAttribute('role', 'dialog');
+      m.setAttribute('aria-modal', 'true');
+      document.body.appendChild(m);
+      m.addEventListener('click', (e) => autoClick(e, m));
+      m.addEventListener('change', (e) => { if (e.target.id === 'au-freq' || e.target.id === 'au-kind' || e.target.id === 'au-mail') autoFormSync(); });
+      return m;
+    }
+    async function openAutomations(prefill) {
+      const m = ensureAutoModal();
+      m.classList.add('open');
+      if (prefill) { autoState.tab = 'form'; autoState.edit = prefill; }
+      else { autoState.tab = 'list'; autoState.edit = null; }
+      autoRender();
+      await autoRefresh();
+    }
+    async function autoRefresh() {
+      try {
+        const d = await autoCall({ mode: 'auto-list' });
+        autoState.items = d.items || [];
+        autoState.results = d.results || [];
+        autoState.setup = false;
+        try { localStorage.setItem('boua-auto-seen', String(Date.now())); } catch (e) {}
+      } catch (err) {
+        autoState.setup = Boolean(err.setup);
+        autoState.error = err.message;
+      }
+      autoRender();
+    }
+    function autoSetupHtml() {
+      return `<div class="es-note"><b>⚙️ Mise en route (une seule fois)</b> — les automatisations tournent sur le serveur, même téléphone éteint. Il faut :<br>
+        1. Firebase → ⚙️ Paramètres du projet <code>boui-ia</code> → <b>Comptes de service</b> → <b>Générer une nouvelle clé privée</b> (un fichier JSON se télécharge).<br>
+        2. Vercel → Environment Variables : <code>FIREBASE_SERVICE_ACCOUNT</code> = tout le contenu de ce fichier JSON ; <code>CRON_SECRET</code> = une longue phrase secrète inventée.<br>
+        3. GitHub → Settings → Secrets → Actions : <code>CRON_SECRET</code> = la même phrase, puis ajouter le fichier <code>.github/workflows/boua-automatisations.yml</code>.<br>
+        4. Redeploy.</div>`;
+    }
+    function autoRender() {
+      const m = document.getElementById('auto-modal');
+      if (!m) return;
+      const s = autoState;
+      const tabs = `<div class="au-tabs"><button type="button" data-au-tab="list" class="${s.tab === 'list' ? 'on' : ''}">🤖 Mes automatisations (${s.items.length})</button><button type="button" data-au-tab="results" class="${s.tab === 'results' ? 'on' : ''}">📬 Résultats (${s.results.length})</button><button type="button" data-au-new class="${s.tab === 'form' ? 'on' : ''}">➕ Nouvelle</button></div>`;
+      let body = '';
+      if (s.setup) body = autoSetupHtml();
+      else if (s.tab === 'list') {
+        body = s.items.length ? s.items.map((a) => `<div class="es-row"><div class="es-top"><span class="es-name">${a.kind === 'reminder' ? '⏰' : '🤖'} ${escapeHtml(a.title)}</span><span class="es-badge ${a.active ? 'ok' : 'off'}">${a.active ? '✅ Active' : '⏸ En pause'}</span></div>
+            <div class="es-info">🗓 ${autoFreqText(a.freq)} (heure d’Espagne)${a.web ? ' · 🔎 recherche web' : ''}<br>Prochaine : <b>${a.active ? autoDate(a.nextRun) : '—'}</b> · Exécutions : ${a.runs || 0}${a.lastStatus ? ` · Dernière : ${escapeHtml(a.lastStatus === 'ok' ? '✅ réussie' : a.lastStatus)}` : ''}${a.email ? `<br>📧 Envoi par e-mail depuis ${escapeHtml(a.email.from)} à ${escapeHtml(a.email.to.join(', '))}` : '<br>📬 Résultat dans BOUA'}</div>
+            <div class="es-acts"><button type="button" data-au-run="${a.id}">▶ Exécuter maintenant</button><button type="button" data-au-toggle="${a.id}" data-on="${a.active ? 0 : 1}">${a.active ? '⏸ Pause' : '▶ Reprendre'}</button><button type="button" data-au-edit="${a.id}">✏️ Modifier</button><button type="button" data-au-del="${a.id}">🗑 Supprimer</button></div><div class="pl-out" data-au-out="${a.id}">${(s.runOut || {})[a.id] || ''}</div></div>`).join('')
+          : `<div class="es-note">Aucune automatisation pour l’instant. Exemples : une revue de presse chaque matin, 3 posts Facebook chaque lundi, un rappel chaque vendredi…</div><div class="es-acts"><button type="button" class="pri" data-au-new>➕ Créer ma première automatisation</button></div>`;
+        if (s.error && !s.items.length) body = `<div class="es-info">❌ ${escapeHtml(s.error)}</div>` + body;
+      } else if (s.tab === 'results') {
+        body = s.results.length ? s.results.map((r) => `<div class="es-row"><div class="es-top"><span class="es-name">${r.status === 'ok' ? '📬' : '⚠️'} ${escapeHtml(r.title)}</span><span class="ag-st">${autoDate(r.createdAt)}</span></div>
+            ${r.status === 'ok' ? `<details class="ag-det"><summary>Lire le résultat${r.engine ? ` (${escapeHtml(r.engine)})` : ''}</summary><div class="markdown-body text-sm">${renderMarkdown(r.text || '')}</div></details>${r.emailed ? `<div class="es-info">📧 Envoyé à ${escapeHtml(r.emailed)}</div>` : ''}<div class="es-acts"><button type="button" data-au-chat="${r.id}">💬 Ouvrir dans la discussion</button></div>` : `<div class="es-info">❌ ${escapeHtml(r.error || 'Échec')}</div>`}</div>`).join('')
+          : '<div class="es-note">Aucun résultat pour l’instant. Ils apparaîtront ici à chaque exécution.</div>';
+      } else body = autoFormHtml(s.edit || {});
+      m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>⚙️ Automatisations</h2><button type="button" class="es-x" data-au-close aria-label="Fermer">✕</button></div><div class="es-body">${s.setup ? '' : tabs}${body}<div id="au-log"></div></div></div>`;
+      if (s.tab === 'form' && !s.setup) autoFormSync();
+    }
+    function autoFormHtml(a) {
+      const f = a.freq || { type: 'daily', hour: 8, minute: 0 };
+      const gm = pluginAccounts('gmail');
+      const em = a.email || null;
+      const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(f.hour ?? 8) === h ? 'selected' : ''}>${String(h).padStart(2, '0')} h</option>`).join('');
+      return `${a.id ? '' : `<div class="es-info">Modèles rapides :</div><div class="es-acts">${AUTO_TEMPLATES.map((t, i) => `<button type="button" data-au-tpl="${i}">${t.icon} ${escapeHtml(t.title)}</button>`).join('')}</div>`}
+        <label class="pl-lab">Nom<input id="au-title" class="pl-input" maxlength="80" value="${escapeHtml(a.title || '')}" placeholder="ex. Revue de presse du matin"></label>
+        <label class="pl-lab">Type<select id="au-kind" class="pl-sel"><option value="report" ${a.kind !== 'reminder' ? 'selected' : ''}>🤖 BOUA rédige (texte, résumé, posts, veille…)</option><option value="reminder" ${a.kind === 'reminder' ? 'selected' : ''}>⏰ Rappel (texte fixe)</option></select></label>
+        <label class="pl-lab"><span id="au-prompt-lab">Consigne pour BOUA</span><textarea id="au-prompt" class="pl-input gm-ta" rows="4" maxlength="3000" placeholder="ex. Résume les actualités du jour au Mali en 5 points">${escapeHtml(a.prompt || '')}</textarea></label>
+        <label class="pl-check" id="au-web-row"><input type="checkbox" id="au-web" ${a.web ? 'checked' : ''}> 🔎 Chercher les informations du jour sur le web</label>
+        <div class="pl-lab">Quand (heure d’Espagne)
+          <div class="es-acts" style="margin-top:4px"><select id="au-freq" class="pl-sel"><option value="daily" ${f.type === 'daily' ? 'selected' : ''}>Tous les jours</option><option value="weekdays" ${f.type === 'weekdays' ? 'selected' : ''}>Du lundi au vendredi</option><option value="weekly" ${f.type === 'weekly' ? 'selected' : ''}>Chaque semaine</option><option value="monthly" ${f.type === 'monthly' ? 'selected' : ''}>Chaque mois</option></select>
+          <select id="au-weekday" class="pl-sel">${AUTO_DAYS.slice(1).map((d, i) => `<option value="${i + 1}" ${Number(f.weekday || 1) === i + 1 ? 'selected' : ''}>le ${d}</option>`).join('')}</select>
+          <select id="au-day" class="pl-sel">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${Number(f.day || 1) === i + 1 ? 'selected' : ''}>le ${i + 1}</option>`).join('')}</select>
+          <select id="au-hour" class="pl-sel">${hours}</select><select id="au-min" class="pl-sel">${[0, 15, 30, 45].map((x) => `<option value="${x}" ${Number(f.minute || 0) === x ? 'selected' : ''}>${String(x).padStart(2, '0')}</option>`).join('')}</select></div></div>
+        <label class="pl-check"><input type="checkbox" id="au-mail" ${em ? 'checked' : ''} ${gm.length ? '' : 'disabled'}> 📧 Envoyer aussi le résultat par e-mail ${gm.length ? '' : '<small>(connectez d’abord Gmail dans ⚙️ Paramètres)</small>'}</label>
+        <div id="au-mail-box" class="pl-target" hidden>
+          <label class="pl-lab">Depuis<select id="au-from" class="pl-sel">${gm.map((g) => `<option value="${escapeHtml(g.key)}" ${em && em.from === g.account ? 'selected' : ''}>${escapeHtml(g.account)}</option>`).join('')}</select></label>
+          <label class="pl-lab">À (5 adresses maximum, séparées par des virgules)<input id="au-to" class="pl-input" value="${escapeHtml(em ? em.to.join(', ') : gm[0]?.account || '')}"></label>
+        </div>
+        <div class="es-note">Le résultat arrive toujours dans <b>📬 Résultats</b>. Les e-mails automatiques partent seulement vers les adresses indiquées ici.</div>
+        <div class="es-acts"><button type="button" class="pri" data-au-save="${escapeHtml(a.id || '')}">💾 Enregistrer</button><button type="button" data-au-tab="list">Annuler</button></div>
+        <div id="au-confirm"></div>`;
+    }
+    function autoFormSync() {
+      const freq = document.getElementById('au-freq')?.value;
+      const kind = document.getElementById('au-kind')?.value;
+      const set = (id, show) => { const el = document.getElementById(id); if (el) el.style.display = show ? '' : 'none'; };
+      set('au-weekday', freq === 'weekly');
+      set('au-day', freq === 'monthly');
+      set('au-web-row', kind !== 'reminder');
+      const lab = document.getElementById('au-prompt-lab');
+      if (lab) lab.textContent = kind === 'reminder' ? 'Texte du rappel' : 'Consigne pour BOUA';
+      const box = document.getElementById('au-mail-box');
+      if (box) box.hidden = !document.getElementById('au-mail')?.checked;
+    }
+    function autoFormValue() {
+      const v = (id) => document.getElementById(id)?.value;
+      const a = { title: v('au-title'), kind: v('au-kind'), prompt: v('au-prompt'), web: document.getElementById('au-web')?.checked, freq: { type: v('au-freq'), weekday: +v('au-weekday'), day: +v('au-day'), hour: +v('au-hour'), minute: +v('au-min') } };
+      if (document.getElementById('au-mail')?.checked) {
+        const g = pluginGet('gmail', v('au-from'));
+        if (g) a.email = { blob: g.blob, to: v('au-to') };
+      }
+      return a;
+    }
+    async function autoSave(id, confirmOthers) {
+      const log = document.getElementById('au-log');
+      const a = autoFormValue();
+      log.innerHTML = '<div class="es-info">⏳ Enregistrement…</div>';
+      try {
+        const d = await autoCall({ mode: 'auto-save', id: id || undefined, automation: a, confirm: confirmOthers === true });
+        showToast(`⚙️ Automatisation enregistrée — prochaine exécution : ${autoDate(d.nextRun)}`, 'success');
+        autoState.tab = 'list';
+        autoState.edit = null;
+        await autoRefresh();
+      } catch (err) {
+        if (err.needConfirm) {
+          log.innerHTML = '';
+          document.getElementById('au-confirm').innerHTML = `<div class="es-note">⚠️ <b>Confirmez :</b> BOUA enverra automatiquement, ${autoFreqText(a.freq)}, un e-mail à <b>${escapeHtml(a.email.to)}</b>. Ces personnes recevront ces messages sans relecture de votre part.</div><div class="es-acts"><button type="button" class="pri" data-au-save-ok="${escapeHtml(id || '')}">✅ Oui, j’ai leur accord</button></div>`;
+        } else log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`;
+      }
+    }
+    async function autoClick(e, m) {
+      const t = (sel) => e.target.closest(sel);
+      if (e.target === m || t('[data-au-close]')) { m.classList.remove('open'); return; }
+      if (t('[data-au-tab]')) { autoState.tab = t('[data-au-tab]').dataset.auTab; autoState.edit = null; autoRender(); return; }
+      if (t('[data-au-new]')) { autoState.tab = 'form'; autoState.edit = {}; autoRender(); return; }
+      if (t('[data-au-tpl]')) { autoState.edit = { ...AUTO_TEMPLATES[+t('[data-au-tpl]').dataset.auTpl] }; delete autoState.edit.icon; autoRender(); return; }
+      if (t('[data-au-edit]')) { autoState.edit = autoState.items.find((x) => x.id === t('[data-au-edit]').dataset.auEdit); autoState.tab = 'form'; autoRender(); return; }
+      if (t('[data-au-save]')) return autoSave(t('[data-au-save]').dataset.auSave);
+      if (t('[data-au-save-ok]')) return autoSave(t('[data-au-save-ok]').dataset.auSaveOk, true);
+      const out = (id) => m.querySelector(`[data-au-out="${id}"]`);
+      if (t('[data-au-run]')) {
+        const id = t('[data-au-run]').dataset.auRun;
+        out(id).innerHTML = '<div class="es-info">⏳ BOUA exécute la tâche…</div>';
+        try {
+          const d = await autoCall({ mode: 'auto-run-now', id });
+          autoState.runOut = { [id]: `<div class="es-info">✅ Exécutée${d.emailed ? ` · 📧 envoyée à ${escapeHtml(d.emailed)}` : ''}</div><details class="ag-det" open><summary>Résultat</summary><div class="markdown-body text-sm">${renderMarkdown(d.text || '')}</div></details>` };
+          out(id).innerHTML = autoState.runOut[id];
+          autoRefresh();
+        } catch (err) { out(id).innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        return;
+      }
+      if (t('[data-au-toggle]')) {
+        const b = t('[data-au-toggle]');
+        try { await autoCall({ mode: 'auto-toggle', id: b.dataset.auToggle, active: b.dataset.on === '1' }); await autoRefresh(); } catch (err) { out(b.dataset.auToggle).innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        return;
+      }
+      if (t('[data-au-del]')) {
+        const id = t('[data-au-del]').dataset.auDel;
+        const a = autoState.items.find((x) => x.id === id);
+        if (!confirm(`Supprimer définitivement l’automatisation « ${a?.title || ''} » ?`)) return;
+        try { await autoCall({ mode: 'auto-delete', id }); await autoRefresh(); } catch (err) { out(id).innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        return;
+      }
+      if (t('[data-au-chat]')) {
+        const r = autoState.results.find((x) => x.id === t('[data-au-chat]').dataset.auChat);
+        const chat = getActiveChat();
+        if (r && chat) {
+          chat.messages.push({ role: 'assistant', content: `📬 **${r.title}** — ${autoDate(r.createdAt)}\n\n${r.text}` });
+          chat.updatedAt = Date.now();
+          persistChats();
+          renderMessages();
+          m.classList.remove('open');
+        }
+      }
+    }
+    /** À l'ouverture : signale les nouveaux résultats automatiques */
+    async function autoCheckNew() {
+      try {
+        const since = Number(localStorage.getItem('boua-auto-seen') || 0);
+        const d = await autoCall({ mode: 'auto-list' });
+        autoState.items = d.items || [];
+        autoState.results = d.results || [];
+        const fresh = autoState.results.filter((r) => r.createdAt > since).length;
+        if (since && fresh) showToast(`📬 ${fresh} nouveau${fresh > 1 ? 'x' : ''} résultat${fresh > 1 ? 's' : ''} d’automatisation — ouvrez ⚙️ Automatisations`, 'info');
+        if (!since) localStorage.setItem('boua-auto-seen', String(Date.now()));
+      } catch (e) {}
+    }
+    /* Depuis la discussion : « chaque lundi à 9h, écris-moi 3 posts… », « tous les matins envoie-moi… » */
+    function autoChatIntent(chat, q) {
+      const t = String(q || '').toLowerCase();
+      if (!/(chaque|tous les|toutes les|every|cada)\s+(jours?|matins?|soirs?|semaines?|mois|lundis?|mardis?|mercredis?|jeudis?|vendredis?|samedis?|dimanches?|d[ií]as?|ma[nñ]anas?)\b/.test(t)) return false;
+      if (!/(envoie|envoyer|[ée]cri[st]|r[ée]dige|r[ée]sume|fais|pr[ée]pare|rappelle|donne|automatis|programme|veille|surveille|manda|env[ií]a|send|remind)/.test(t)) return false;
+      const days = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 7 };
+      const wd = Object.keys(days).find((d) => new RegExp(`(chaque|tous les)\\s+${d}`).test(t));
+      const hm = t.match(/(\d{1,2})\s*h\s*(\d{2})?/);
+      const freq = { type: wd ? 'weekly' : /mois/.test(t) ? 'monthly' : /semaine/.test(t) ? 'weekly' : 'daily', weekday: wd ? days[wd] : 1, day: 1, hour: hm ? Math.min(23, +hm[1]) : /soir/.test(t) ? 19 : 8, minute: hm && hm[2] ? Math.round(+hm[2] / 15) * 15 % 60 : 0 };
+      const isReminder = /rappelle|rappel/.test(t) && !/(actualit|r[ée]sume|[ée]cri|r[ée]dige|post)/.test(t);
+      const gm = pluginGet('gmail');
+      const wantMail = /(e-?mail|mail|courriel)/.test(t) && gm;
+      const prefill = { title: String(q).replace(/\s+/g, ' ').slice(0, 60), kind: isReminder ? 'reminder' : 'report', prompt: q, web: /(actualit|news|nouvelles|prix|cours|m[ée]t[ée]o|aujourd|du jour|r[ée]cent)/.test(t), freq, email: wantMail ? { from: gm.account, to: [gm.account] } : null };
+      chat.messages.push({ role: 'assistant', content: `⚙️ J’ai préparé cette automatisation : **${autoFreqText(freq)}** (heure d’Espagne). Vérifiez-la dans la fenêtre qui vient de s’ouvrir, puis appuyez sur **💾 Enregistrer** : elle tournera ensuite toute seule, même téléphone éteint.` });
+      openAutomations(prefill);
+      return true;
+    }
+    document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#btn-sidebar-auto')) openAutomations(); });
+
     async function bouaCloudFetch(body, signal) {
       if (!isProviderConfigured('boua')) {
         const e = new Error('Connectez-vous (gratuit) pour que BOUA AI réponde.');
@@ -7118,6 +7366,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       subscribeRealtime();
       await pluginVaultPull();
       applyPendingOAuth();
+      autoCheckNew();
       updateEngineBadgesUI();
       if (!state.isLoading) renderMessages();
     }
@@ -8133,6 +8382,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         }
         // Plugins : « publie mon site », « mes dépôts GitHub »…
         if (!opts.videoSb && !opts.compare && (await pluginChatIntent(chat, queryText))) return;
+        if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && autoChatIntent(chat, queryText)) return;
         if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && (await gmailChatIntent(chat, queryText))) return;
         // v14 : « Dessine… », « Fais une vidéo… » écrits dans n'importe quel mode
         const creative = opts.videoSb ? 'video' : opts.compare ? null : state.mode === 'image' ? 'image' : state.mode === 'video' ? 'video' : state.mode === 'builder' || state.mode === 'maths' ? null : detectCreativeIntent(queryText);
