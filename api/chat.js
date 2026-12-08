@@ -951,17 +951,30 @@ async function generateAutoText(prompt, web) {
       context += `\n[${i + 1}] ${s.title}${s.date ? ` (${s.date})` : ''} — ${s.source || ''}${s.snippet ? ` : ${s.snippet}` : ''} <${s.uri}>`;
     });
   }
-  const system = `Tu es BOUA AI et tu exécutes une TÂCHE AUTOMATIQUE programmée par l'utilisateur. Nous sommes le ${today}. Réponds directement avec le contenu final, en français, en Markdown clair et concis. ${web ? 'Appuie-toi sur les résultats de recherche fournis (les plus récents d’abord), cite les sources utiles par leur numéro [n] et ne présente pas comme actuel un fait ancien.' : ''} N'invente aucun chiffre, prix ou date.`;
+  const system = `Tu es BOUA AI et tu exécutes une TÂCHE AUTOMATIQUE programmée par l'utilisateur. Nous sommes le ${today}. Réponds directement avec le contenu final, en français, en Markdown clair et concis. ${web ? 'Appuie-toi sur la recherche Google et sur les résultats fournis (les plus récents d’abord), cite les sources utiles et ne présente pas comme actuel un fait ancien. Pour un prix ou un chiffre, cherche aussi dans la langue du pays concerné (ex. espagnol pour l’Espagne).' : ''} N'invente aucun chiffre, prix ou date.`;
   const user = `${prompt}${context ? `\n\nRÉSULTATS DE RECHERCHE (${today}) :${context}` : ''}`;
   for (const key of geminiKeys().slice(0, 3)) {
     try {
       const models = await resolveModels(key);
       for (const m of models.text.filter((x) => !isBad(x)).slice(0, 2)) {
-        const r = await timedFetch(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { maxOutputTokens: 4096, temperature: 0.5 } }) });
-        if (!r.ok) continue;
-        const j = await r.json();
-        const txt = (j.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('').trim();
-        if (txt) return { text: txt, engine: 'Gemini', sources };
+        // Avec « recherche web » : on active aussi la recherche Google intégrée à Gemini (bien plus précise),
+        // et on retombe sur la version sans outil si le modèle la refuse.
+        for (const grounded of web ? [true, false] : [false]) {
+          const payload = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { maxOutputTokens: 4096, temperature: 0.5 } };
+          if (grounded) payload.tools = [{ google_search: {} }];
+          const r = await timedFetch(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload) });
+          if (!r.ok) continue;
+          const j = await r.json();
+          const cand = j.candidates?.[0] || {};
+          const txt = (cand.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('').trim();
+          if (!txt) continue;
+          const all = sources.slice();
+          (cand.groundingMetadata?.groundingChunks || []).forEach((c) => {
+            const w = c.web;
+            if (w?.uri && all.length < 15 && !all.some((x) => x.uri === w.uri)) all.push({ title: w.title || w.uri, uri: w.uri, source: w.title || '' });
+          });
+          return { text: txt, engine: grounded ? 'Gemini + Google' : 'Gemini', sources: all };
+        }
       }
     } catch (e) {}
   }
