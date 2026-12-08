@@ -721,7 +721,8 @@ function cleanRecipients(v) {
 const mimeWord = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${utf8ToB64(s)}?=`);
 function buildRawEmail(from, a) {
   const to = cleanRecipients(a.to);
-  const cc = cleanRecipients(a.cc || []);
+  const low = new Set(to.map((x) => x.toLowerCase()));
+  const cc = cleanRecipients(a.cc || []).filter((x) => { const k = x.toLowerCase(); if (low.has(k)) return false; low.add(k); return true; });
   if (!to.length) throw new Error('Destinataire manquant.');
   if (to.length + cc.length > 20) throw new Error('20 destinataires maximum par e-mail (pas d’envoi en masse).');
   const subject = String(a.subject || '').replace(/[\r\n]+/g, ' ').slice(0, 250);
