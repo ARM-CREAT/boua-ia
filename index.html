@@ -4448,6 +4448,7 @@ contenu complet du document
       supabase: { icon: '🟩', nom: 'Supabase', desc: 'Bases de données : voir vos projets, lancer des requêtes SQL, récupérer l’URL et la clé publique.', tokenUrl: 'https://supabase.com/dashboard/account/tokens', tokenHelp: 'Bouton « Generate new token », nom « BOUA AI ».', actions: [['projects', '🗄 Mes projets'], ['sql', '🧮 Requête SQL'], ['keys', '🔑 URL + clé publique']] },
       netlify: { icon: '◆', nom: 'Netlify', desc: 'Autre hébergeur gratuit : publier un site en un clic.', tokenUrl: 'https://app.netlify.com/user/applications#personal-access-tokens', tokenHelp: 'Section « Personal access tokens » → « New access token ».', actions: [['sites', '🌐 Mes sites']] },
       gmail: { icon: '📧', nom: 'Gmail', desc: 'Lire vos e-mails, rédiger avec BOUA et envoyer (toujours après votre confirmation).', oauth: true, actions: [['inbox', '📥 Boîte de réception'], ['compose', '✉️ Écrire un e-mail']] },
+      facebook: { icon: '📘', nom: 'Facebook', desc: 'Publier sur vos Pages Facebook (et Instagram professionnel relié), textes rédigés avec BOUA — toujours après votre confirmation.', oauth: true, oauthLabel: 'Se connecter avec Facebook', actions: [['pages', '📄 Mes Pages'], ['compose', '📝 Publier']] },
       firebase: { icon: '🔥', nom: 'Firebase', desc: 'Bientôt : créer les bases Firestore et l’authentification de vos applications.', soon: true },
       drive: { icon: '📁', nom: 'Google Drive', desc: 'Bientôt : enregistrer et ouvrir vos fichiers.', soon: true },
     };
@@ -4539,7 +4540,7 @@ contenu complet du document
             if (list.length) {
               accHtml = `<div class="pl-accs">${list.map((a) => `<label class="pl-acc"><input type="radio" name="pl-active-${id}" data-pl-active="${id}" value="${escapeHtml(a.key)}" ${a.key === act.key ? 'checked' : ''}> <span>${escapeHtml(a.account)}</span>${a.key === act.key && list.length > 1 ? ' <small>(actif)</small>' : ''}<button type="button" class="pl-x" data-pl-remove="${id}" data-key="${escapeHtml(a.key)}" title="Retirer ce compte">Retirer</button></label>`).join('')}</div>`;
               acts = P.actions.map(([a, l]) => `<button type="button" data-pl-act="${id}:${a}">${l}</button>`).join('') + `<button type="button" ${P.oauth ? `data-pl-oauth="${id}"` : `data-pl-open="${id}"`}>➕ Ajouter un compte</button>`;
-            } else acts = P.oauth ? `<button type="button" class="pri" data-pl-oauth="${id}">🔗 Se connecter avec Google</button>` : `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
+            } else acts = P.oauth ? `<button type="button" class="pri" data-pl-oauth="${id}">🔗 ${P.oauthLabel || 'Se connecter avec Google'}</button>` : `<button type="button" class="pri" data-pl-open="${id}">🔗 Connecter</button>`;
           }
           return `<div class="es-row" data-plugin-row="${id}"><div class="es-top"><span class="es-name">${P.icon} ${P.nom}</span>${badge}</div><div class="es-info">${P.desc}</div>
             ${accHtml}
@@ -4553,7 +4554,13 @@ contenu complet du document
     }
     async function handlePluginsClick(e) {
       const oa = e.target.closest('[data-pl-oauth]');
-      if (oa) { gmailConnect(document.querySelector(`[data-pl-out="${oa.dataset.plOauth}"]`)); return; }
+      if (oa) { const box = document.querySelector(`[data-pl-out="${oa.dataset.plOauth}"]`); if (oa.dataset.plOauth === 'facebook') fbConnect(box); else gmailConnect(box); return; }
+      const fa = e.target.closest('[data-pl-act^="facebook:"]');
+      if (fa) {
+        if (fa.dataset.plAct.endsWith(':compose')) { document.getElementById('engine-settings-modal')?.classList.remove('open'); openFbCompose({}); return; }
+        fbPagesHtml(document.querySelector('[data-pl-out="facebook"]'));
+        return;
+      }
       const ga = e.target.closest('[data-pl-act^="gmail:"]');
       if (ga) {
         const a = ga.dataset.plAct.split(':')[1];
@@ -5273,19 +5280,20 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         const h = String(location.hash || '').replace(/^#/, '');
         if (!/^boua-oauth(-error)?=/.test(h)) return;
         const p = new URLSearchParams(h);
-        pendingOAuth = p.get('boua-oauth-error') ? { error: p.get('boua-oauth-error') } : { plugin: p.get('boua-oauth'), account: p.get('account'), blob: p.get('blob'), uid: p.get('uid') };
+        pendingOAuth = p.get('boua-oauth-error') ? { error: p.get('boua-oauth-error'), plugin: p.get('plugin') || 'gmail' } : { plugin: p.get('boua-oauth'), account: p.get('account'), blob: p.get('blob'), uid: p.get('uid') };
         history.replaceState(null, '', location.pathname + location.search); // retire le paquet de l'adresse
       } catch (e) {}
     }
     function applyPendingOAuth() {
       if (!pendingOAuth) return;
       const o = pendingOAuth;
-      if (o.error) { pendingOAuth = null; showToast('📧 ' + o.error, 'error'); return; }
+      const PI = PLUGINS[o.plugin] || PLUGINS.gmail;
+      if (o.error) { pendingOAuth = null; showToast(`${PI.icon} ${o.error}`, 'error'); return; }
       if (!cloud.user || cloud.user.isAnonymous) return; // on attend la connexion du compte BOUA
       pendingOAuth = null;
-      if (o.uid !== cloud.user.uid || !PLUGINS[o.plugin] || !o.blob) { showToast('Connexion Gmail faite avec un autre compte BOUA : reconnectez-vous puis recommencez.', 'error'); return; }
+      if (o.uid !== cloud.user.uid || !PLUGINS[o.plugin] || !o.blob) { showToast(`Connexion ${PI.nom} faite avec un autre compte BOUA : reconnectez-vous puis recommencez.`, 'error'); return; }
       pluginAddAccount(o.plugin, { key: String(o.account || 'compte'), blob: o.blob, account: o.account, uid: cloud.user.uid, at: Date.now() });
-      showToast(`📧 Gmail connecté (${o.account}) ✅`, 'success');
+      showToast(`${PI.icon} ${PI.nom} connecté (${o.account}) ✅`, 'success');
       openEngineSettings('plugins');
     }
 
@@ -5490,6 +5498,172 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       } catch (err) {
         chat.messages.push({ role: 'assistant', isError: true, content: `❌ Gmail : ${err.message}` });
       }
+      return true;
+    }
+
+    /* ---------------- 📘 Facebook (Pages) + 📸 Instagram : rédaction avec BOUA, publication toujours confirmée ---------------- */
+    const isAndroidApp = () => Boolean(window.AndroidBridge || /appassets\.androidplatform\.net/.test(location.host));
+    function fbSetupGuide(out, err) {
+      const site = location.origin.startsWith('http') && !isAndroidApp() ? location.origin : 'https://boua-ia.vercel.app';
+      out.innerHTML = `<div class="es-note">⚙️ ${escapeHtml(err)}<br><br><b>Guide rapide (une seule fois) :</b><br>
+        1. <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">developers.facebook.com → Mes apps ↗</a> → Créer une app « BOUA AI », cas d’usage « Gérer tout sur votre Page ».<br>
+        2. Connexion Facebook → Paramètres → URI de redirection OAuth valides : <code>${escapeHtml(site)}/api/chat</code><br>
+        3. Paramètres de l’app → Général : copiez l’<b>ID de l’app</b> et la <b>clé secrète</b>.<br>
+        4. Dans Vercel → Environment Variables : <code>FACEBOOK_APP_ID</code> et <code>FACEBOOK_APP_SECRET</code> (et <code>FACEBOOK_INSTAGRAM</code> = <code>1</code> pour Instagram), puis Redeploy.</div>`;
+    }
+    async function fbConnect(out) {
+      if (isAndroidApp()) {
+        out.innerHTML = '<div class="es-note">📱 Facebook n’autorise pas sa connexion à l’intérieur d’une application. Connectez Facebook une fois depuis le <b>site</b> https://boua-ia.vercel.app (même compte BOUA) : la connexion apparaîtra ensuite ici automatiquement.</div>';
+        return;
+      }
+      out.innerHTML = '<div class="es-info">⏳ Ouverture de Facebook…</div>';
+      try {
+        const d = await pluginCall({ mode: 'plugin-oauth-start', plugin: 'facebook' });
+        location.href = d.url;
+      } catch (err) {
+        if (/FACEBOOK_APP_ID/.test(err.message)) fbSetupGuide(out, err.message);
+        else out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`;
+      }
+    }
+    async function fbPagesHtml(out) {
+      out.innerHTML = '<div class="es-info">⏳ Chargement…</div>';
+      try {
+        const d = await pluginAction('facebook', 'pages', {});
+        out.innerHTML = (d.items || []).map((p) => `<div class="gm-item"><div class="gm-subj">📘 ${escapeHtml(p.name)}</div><div class="gm-snip">${p.instagram ? `📸 Instagram relié : ${escapeHtml(p.instagram)}` : 'Pas de compte Instagram professionnel relié'}</div><div class="ag-acts"><button type="button" class="pri" data-fb-compose="${escapeHtml(p.id)}">📝 Publier sur cette Page</button><button type="button" data-fb-posts="${escapeHtml(p.id)}">🕒 Dernières publications</button></div><div data-fb-list="${escapeHtml(p.id)}"></div></div>`).join('') || '<div class="es-info">Aucune Page.</div>';
+      } catch (err) { out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; renderPluginsSectionIfReconnect('facebook'); }
+    }
+    async function fbPostsHtml(pageId, box) {
+      box.innerHTML = '<div class="es-info">⏳ Chargement…</div>';
+      try {
+        const d = await pluginAction('facebook', 'posts', { page: pageId });
+        box.innerHTML = (d.items || []).map((p) => `<div class="gm-snip">• ${escapeHtml(p.message || '(sans texte)')} — <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">voir ↗</a></div>`).join('') || '<div class="es-info">Aucune publication.</div>';
+      } catch (err) { box.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+    function ensureFbModal() {
+      let m = document.getElementById('fb-compose');
+      if (m) return m;
+      m = document.createElement('div');
+      m.id = 'fb-compose';
+      m.className = 'bm-overlay';
+      m.setAttribute('role', 'dialog');
+      m.setAttribute('aria-modal', 'true');
+      document.body.appendChild(m);
+      m.addEventListener('click', (e) => {
+        if (e.target === m || e.target.closest('[data-fc-close]')) { m.classList.remove('open'); return; }
+        if (e.target.closest('[data-fc-ai]')) return fbAiWrite();
+        if (e.target.closest('[data-fc-ask]')) return fbSubmit('ask');
+        if (e.target.closest('[data-fc-confirm]')) return fbSubmit('send');
+        if (e.target.closest('[data-fc-back]')) { document.getElementById('fc-confirm').hidden = true; document.getElementById('fc-form').hidden = false; }
+      });
+      m.addEventListener('change', (e) => { if (e.target.id === 'fc-page') fbSyncIg(); });
+      return m;
+    }
+    function fbSyncIg() {
+      const m = document.getElementById('fb-compose');
+      const p = (m?._pages || []).find((x) => x.id === document.getElementById('fc-page')?.value);
+      const row = document.getElementById('fc-ig-row');
+      if (!row) return;
+      row.hidden = !p?.instagram;
+      const lab = document.getElementById('fc-ig-lab');
+      if (lab && p?.instagram) lab.textContent = `📸 Publier aussi sur Instagram ${p.instagram} (image obligatoire)`;
+      if (!p?.instagram) document.getElementById('fc-ig').checked = false;
+    }
+    async function openFbCompose(pre = {}) {
+      if (!pluginAccounts('facebook').length) { showToast('Connectez d’abord Facebook dans ⚙️ Paramètres → Plugins.', 'error'); openEngineSettings('plugins'); return; }
+      const m = ensureFbModal();
+      m.innerHTML = '<div class="bm-box"><div class="es-body"><div class="es-info">⏳ Chargement de vos Pages…</div></div></div>';
+      m.classList.add('open');
+      let pages = [];
+      try { pages = (await pluginAction('facebook', 'pages', {})).items || []; } catch (err) { m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>📘 Publier sur Facebook</h2><button type="button" class="es-x" data-fc-close aria-label="Fermer">✕</button></div><div class="es-body"><div class="es-info">❌ ${escapeHtml(err.message)}</div></div></div>`; return; }
+      m._pages = pages;
+      const sel = pre.page && pages.find((p) => p.id === pre.page) ? pre.page : pages[0]?.id;
+      m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>📘 Publier sur Facebook</h2><button type="button" class="es-x" data-fc-close aria-label="Fermer">✕</button></div><div class="es-body">
+        <div id="fc-form">
+          <label class="pl-lab">Page<select id="fc-page" class="pl-sel">${pages.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === sel ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select></label>
+          <label class="pl-lab">Texte de la publication<textarea id="fc-msg" class="pl-input gm-ta" rows="8" maxlength="5000">${escapeHtml(pre.message || '')}</textarea></label>
+          <div class="es-acts"><input id="fc-ai-ask" class="pl-input" placeholder="✨ Dites à BOUA quoi écrire (ex. annonce de la réunion de samedi)" value="${escapeHtml(pre.ask || '')}"><button type="button" data-fc-ai>✨ Rédiger</button></div>
+          <label class="pl-lab">Lien (facultatif)<input id="fc-link" class="pl-input" placeholder="https://…" value="${escapeHtml(pre.link || '')}"></label>
+          <label class="pl-lab">Image (facultatif) — lien https direct vers une image JPEG<input id="fc-img" class="pl-input" placeholder="https://…/photo.jpg" value="${escapeHtml(pre.imageUrl || '')}"></label>
+          <label class="pl-check" id="fc-ig-row" hidden><input type="checkbox" id="fc-ig"> <span id="fc-ig-lab">📸 Publier aussi sur Instagram</span></label>
+          <div class="es-acts"><button type="button" class="pri" data-fc-ask>📤 Publier…</button><button type="button" data-fc-close>Annuler</button></div>
+        </div>
+        <div id="fc-confirm" hidden></div>
+        <div id="fc-log"></div></div></div>`;
+      fbSyncIg();
+    }
+    async function fbAiWrite() {
+      const ask = document.getElementById('fc-ai-ask').value.trim();
+      const log = document.getElementById('fc-log');
+      const m = document.getElementById('fb-compose');
+      const page = (m._pages || []).find((p) => p.id === document.getElementById('fc-page').value);
+      if (!ask) { log.innerHTML = '<div class="es-info">Écrivez d’abord ce que BOUA doit rédiger.</div>'; return; }
+      log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
+      try {
+        const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `PAGE FACEBOOK : ${page?.name || ''}\nCONSIGNE : ${ask}` }] }], systemInstruction: 'Tu rédiges une publication Facebook pour une Page : courte, claire, chaleureuse, avec quelques emojis adaptés et un appel à l’action si utile, dans la langue de la consigne. N’invente aucun prix, date, lieu, chiffre ou citation absent de la consigne : écris [à compléter]. Réponds UNIQUEMENT avec le texte de la publication.', speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true });
+        document.getElementById('fc-msg').value = String(txt || '').replace(/^```\w*\n?|```$/g, '').trim();
+        log.innerHTML = '<div class="es-info">✅ Texte rédigé : relisez et complétez les [à compléter] avant de publier.</div>';
+      } catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+    async function fbSubmit(kind) {
+      const m = document.getElementById('fb-compose');
+      const page = (m._pages || []).find((p) => p.id === document.getElementById('fc-page').value);
+      const args = { page: page?.id, message: document.getElementById('fc-msg').value.trim(), link: document.getElementById('fc-link').value.trim(), imageUrl: document.getElementById('fc-img').value.trim() };
+      const ig = document.getElementById('fc-ig').checked;
+      const log = document.getElementById('fc-log');
+      if (!page) { log.innerHTML = '<div class="es-info">Choisissez une Page.</div>'; return; }
+      if (!args.message && !args.link && !args.imageUrl) { log.innerHTML = '<div class="es-info">Écrivez le texte de la publication.</div>'; return; }
+      if (ig && !args.imageUrl) { log.innerHTML = '<div class="es-info">Instagram exige une image : indiquez son lien https.</div>'; return; }
+      if (kind === 'ask') {
+        log.innerHTML = '';
+        const c = document.getElementById('fc-confirm');
+        c.innerHTML = `<div class="es-note"><b>Vérifiez avant de publier (visible par tout le monde) :</b><br>Page : <b>${escapeHtml(page.name)}</b>${ig ? `<br>+ Instagram : <b>${escapeHtml(page.instagram)}</b>` : ''}${args.link ? `<br>Lien : ${escapeHtml(args.link)}` : ''}${args.imageUrl ? `<br>Image : ${escapeHtml(args.imageUrl)}` : ''}</div><pre class="gm-body">${escapeHtml(args.message)}</pre>${/\[à compléter\]/i.test(args.message) ? '<div class="es-note">⚠️ Le texte contient encore « [à compléter] ».</div>' : ''}<div class="es-acts"><button type="button" class="pri" data-fc-confirm>✅ Oui, publier</button><button type="button" data-fc-back>✏️ Modifier</button></div>`;
+        c.hidden = false;
+        document.getElementById('fc-form').hidden = true;
+        return;
+      }
+      log.innerHTML = '<div class="es-info">⏳ Publication…</div>';
+      const done = [];
+      try {
+        const d = await pluginAction('facebook', args.imageUrl ? 'photo' : 'post', { ...args, confirm: true });
+        done.push(`📘 ${d.message}${d.url ? ` [Voir la publication](${d.url})` : ''}`);
+        if (ig) {
+          try { const g = await pluginAction('facebook', 'ig-post', { page: page.id, message: args.message, imageUrl: args.imageUrl, confirm: true }); done.push(`📸 ${g.message}${g.url ? ` [Voir](${g.url})` : ''}`); }
+          catch (err) { done.push(`📸 ❌ Instagram : ${err.message}`); }
+        }
+        log.innerHTML = `<div class="es-note">${done.map((x) => escapeHtml(x.replace(/\s\[[^\]]+\]\([^)]+\)/, ''))).join('<br>')}</div>`;
+        document.getElementById('fc-confirm').hidden = true;
+        showToast('📘 Publication en ligne ✅', 'success');
+        const chat = getActiveChat();
+        if (chat) { chat.messages.push({ role: 'assistant', content: `${done.join('\n\n')}\n\n> ${args.message.slice(0, 500).replace(/\n/g, '\n> ')}` }); persistChats(); renderMessages(); }
+        setTimeout(() => document.getElementById('fb-compose')?.classList.remove('open'), 1500);
+      } catch (err) {
+        log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`;
+        document.getElementById('fc-confirm').hidden = true;
+        document.getElementById('fc-form').hidden = false;
+      }
+    }
+    document.addEventListener('click', (e) => {
+      const c = e.target.closest?.('[data-fb-compose]');
+      if (c) { document.getElementById('engine-settings-modal')?.classList.remove('open'); openFbCompose({ page: c.dataset.fbCompose }); return; }
+      const p = e.target.closest?.('[data-fb-posts]');
+      if (p) { const box = document.querySelector(`[data-fb-list="${p.dataset.fbPosts}"]`); if (box) fbPostsHtml(p.dataset.fbPosts, box); }
+    });
+
+    /* Depuis la discussion : « publie sur ma page Facebook … », « poste sur Facebook … » */
+    async function fbChatIntent(chat, q) {
+      const t = String(q || '').toLowerCase();
+      const isFb = /(?<!\p{L})(facebook|fb|instagram|insta)(?!\p{L})/u.test(t);
+      const isPost = /(?<!\p{L})(publie[rz]?|poste[rz]?|partage[rz]?|mets?|mettre|annonce[rz]?)(?!\p{L})/u.test(t);
+      const isWriteOnly = /(?<!\p{L})([ée]cri[st]|r[ée]dige[rz]?|propose[rz]?|id[ée]es?)(?!\p{L})/u.test(t) && !isPost;
+      if (!isFb || !isPost || isWriteOnly) return false;
+      if (!pluginAccounts('facebook').length) {
+        chat.messages.push({ role: 'assistant', content: '📘 Facebook n’est pas encore connecté. Ouvrez **⚙️ Paramètres → Plugins → Facebook** et appuyez sur « Se connecter avec Facebook ». En attendant, je peux rédiger le texte ici : demandez « écris un post Facebook sur … ».' });
+        return true;
+      }
+      const link = (q.match(/https:\/\/[^\s<>"]+/i) || [''])[0];
+      chat.messages.push({ role: 'assistant', content: '📘 J’ouvre la fenêtre de publication avec un texte rédigé par BOUA. **Rien n’est publié sans votre confirmation** : relisez, choisissez la Page, puis appuyez sur « Publier… ».' });
+      await openFbCompose({ ask: q, link: /\.(jpe?g|png)(\?|$)/i.test(link) ? '' : link, imageUrl: /\.(jpe?g|png)(\?|$)/i.test(link) ? link : '' });
+      setTimeout(() => { if (document.getElementById('fc-ai-ask')) fbAiWrite(); }, 50);
       return true;
     }
 
@@ -8381,6 +8555,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           return;
         }
         // Plugins : « publie mon site », « mes dépôts GitHub »…
+        if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && (await fbChatIntent(chat, queryText))) return;
         if (!opts.videoSb && !opts.compare && (await pluginChatIntent(chat, queryText))) return;
         if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && autoChatIntent(chat, queryText)) return;
         if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && (await gmailChatIntent(chat, queryText))) return;
