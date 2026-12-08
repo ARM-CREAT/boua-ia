@@ -5659,12 +5659,30 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       document.body.appendChild(m);
       m.addEventListener('click', (e) => {
         if (e.target === m || e.target.closest('[data-fc-close]')) { m.classList.remove('open'); return; }
+        if (e.target.closest('[data-fc-pick]')) { document.getElementById('fc-file').click(); return; }
+        if (e.target.closest('[data-fc-cam]')) { document.getElementById('fc-camfile').click(); return; }
+        if (e.target.closest('[data-fc-noimg]')) { fbSetImage(''); return; }
         if (e.target.closest('[data-fc-ai]')) return fbAiWrite();
         if (e.target.closest('[data-fc-ask]')) return fbSubmit('ask');
         if (e.target.closest('[data-fc-confirm]')) return fbSubmit('send');
         if (e.target.closest('[data-fc-back]')) { document.getElementById('fc-confirm').hidden = true; document.getElementById('fc-form').hidden = false; }
       });
-      m.addEventListener('change', (e) => { if (e.target.id === 'fc-page') fbSyncIg(); });
+      m.addEventListener('change', async (e) => {
+        if (e.target.id === 'fc-page') fbSyncIg();
+        if ((e.target.id === 'fc-file' || e.target.id === 'fc-camfile') && e.target.files?.[0]) {
+          const f = e.target.files[0]; e.target.value = '';
+          if (!f.type.startsWith('image/')) { showToast('Choisissez une image (JPEG, PNG…)', 'error'); return; }
+          try {
+            const url = URL.createObjectURL(f); const img = new Image();
+            await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
+            const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+            const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+            const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+            URL.revokeObjectURL(url);
+            fbSetImage(c.toDataURL('image/jpeg', 0.88));
+          } catch (err) { showToast('Image illisible', 'error'); }
+        }
+      });
       return m;
     }
     function fbSyncIg() {
@@ -5677,6 +5695,14 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       if (lab && p?.instagram) lab.textContent = `📸 Publier aussi sur Instagram ${p.instagram} (image obligatoire)`;
       if (!p?.instagram) document.getElementById('fc-ig').checked = false;
     }
+    function fbSetImage(dataUrl) {
+      const m = document.getElementById('fb-compose'); if (!m) return;
+      m._imgData = dataUrl || '';
+      const t = document.getElementById('fc-thumb'); t.hidden = !dataUrl; if (dataUrl) t.src = dataUrl; else t.removeAttribute('src');
+      document.querySelector('[data-fc-noimg]').hidden = !dataUrl;
+      const u = document.getElementById('fc-img'); u.hidden = Boolean(dataUrl); if (dataUrl) u.value = '';
+      fbSyncIg();
+    }
     async function openFbCompose(pre = {}) {
       if (!pluginAccounts('facebook').length) { showToast('Connectez d’abord Facebook dans ⚙️ Paramètres → Plugins.', 'error'); openEngineSettings('plugins'); return; }
       const m = ensureFbModal();
@@ -5685,6 +5711,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       let pages = [];
       try { pages = (await pluginAction('facebook', 'pages', {})).items || []; } catch (err) { m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>📘 Publier sur Facebook</h2><button type="button" class="es-x" data-fc-close aria-label="Fermer">✕</button></div><div class="es-body"><div class="es-info">❌ ${escapeHtml(err.message)}</div></div></div>`; return; }
       m._pages = pages;
+      m._imgData = '';
       const sel = pre.page && pages.find((p) => p.id === pre.page) ? pre.page : pages[0]?.id;
       m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>📘 Publier sur Facebook</h2><button type="button" class="es-x" data-fc-close aria-label="Fermer">✕</button></div><div class="es-body">
         <div id="fc-form">
@@ -5692,7 +5719,12 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           <label class="pl-lab">Texte de la publication<textarea id="fc-msg" class="pl-input gm-ta" rows="8" maxlength="5000">${escapeHtml(pre.message || '')}</textarea></label>
           <div class="es-acts"><input id="fc-ai-ask" class="pl-input" placeholder="✨ Dites à BOUA quoi écrire (ex. annonce de la réunion de samedi)" value="${escapeHtml(pre.ask || '')}"><button type="button" data-fc-ai>✨ Rédiger</button></div>
           <label class="pl-lab">Lien (facultatif)<input id="fc-link" class="pl-input" placeholder="https://…" value="${escapeHtml(pre.link || '')}"></label>
-          <label class="pl-lab">Image (facultatif) — lien https direct vers une image JPEG<input id="fc-img" class="pl-input" placeholder="https://…/photo.jpg" value="${escapeHtml(pre.imageUrl || '')}"></label>
+          <div class="pl-lab">Image (facultatif) — logo, photo, affiche…
+            <div class="es-acts"><button type="button" data-fc-pick>🖼️ Choisir une image</button><button type="button" data-fc-cam>📷 Prendre une photo</button><button type="button" data-fc-noimg hidden>✕ Retirer</button></div>
+            <img id="fc-thumb" alt="" hidden style="max-height:120px;border-radius:10px;border:1px solid #e2e8f0;margin-top:6px">
+            <input id="fc-file" type="file" accept="image/*" hidden><input id="fc-camfile" type="file" accept="image/*" capture="environment" hidden>
+            <input id="fc-img" class="pl-input" placeholder="…ou un lien https direct vers l’image (https://…/photo.jpg)" value="${escapeHtml(pre.imageUrl || '')}" style="margin-top:6px">
+          </div>
           <label class="pl-check" id="fc-ig-row" hidden><input type="checkbox" id="fc-ig"> <span id="fc-ig-lab">📸 Publier aussi sur Instagram</span></label>
           <div class="es-acts"><button type="button" class="pri" data-fc-ask>📤 Publier…</button><button type="button" data-fc-close>Annuler</button></div>
         </div>
@@ -5710,25 +5742,26 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       if (askUrl && !document.getElementById('fc-link').value.trim() && !/\.(jpe?g|png)(\?|$)/i.test(askUrl)) document.getElementById('fc-link').value = askUrl;
       log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
       try {
-        const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `PAGE FACEBOOK : ${page?.name || ''}${document.getElementById('fc-link').value.trim() ? `\nLIEN À PARTAGER (écris-le tel quel dans le texte) : ${document.getElementById('fc-link').value.trim()}` : ''}\nCONSIGNE : ${ask}` }] }], systemInstruction: 'Tu rédiges une publication Facebook pour une Page : courte, claire, chaleureuse, avec quelques emojis adaptés et un appel à l’action si utile, dans la langue de la consigne. N’invente aucun prix, date, lieu, chiffre ou citation absent de la consigne : écris [à compléter]. Réponds UNIQUEMENT avec le texte de la publication.', speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true });
-        document.getElementById('fc-msg').value = String(txt || '').replace(/^```\w*\n?|```$/g, '').trim();
+        const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `PAGE FACEBOOK : ${page?.name || ''}${document.getElementById('fc-link').value.trim() ? `\nLIEN À PARTAGER (écris-le tel quel dans le texte) : ${document.getElementById('fc-link').value.trim()}` : ''}\nCONSIGNE : ${ask}` }] }], systemInstruction: 'Tu rédiges une publication Facebook pour une Page : courte, claire, chaleureuse, avec quelques emojis adaptés et un appel à l’action si utile, dans la langue de la consigne. N’invente aucun prix, date, lieu, chiffre ou citation absent de la consigne : écris [à compléter]. Texte brut uniquement : pas de Markdown (ni **, ni #), Facebook ne l’affiche pas. Réponds UNIQUEMENT avec le texte de la publication.', speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true });
+        document.getElementById('fc-msg').value = String(txt || '').replace(/^```\w*\n?|```$/g, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[*-]\s+/gm, '• ').trim();
         log.innerHTML = '<div class="es-info">✅ Texte rédigé : relisez et complétez les [à compléter] avant de publier.</div>';
       } catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
     }
     async function fbSubmit(kind) {
       const m = document.getElementById('fb-compose');
       const page = (m._pages || []).find((p) => p.id === document.getElementById('fc-page').value);
-      const args = { page: page?.id, message: document.getElementById('fc-msg').value.trim(), link: document.getElementById('fc-link').value.trim(), imageUrl: document.getElementById('fc-img').value.trim() };
+      const args = { page: page?.id, message: document.getElementById('fc-msg').value.trim(), link: document.getElementById('fc-link').value.trim(), imageUrl: m._imgData ? '' : document.getElementById('fc-img').value.trim(), ...(m._imgData ? { imageData: m._imgData } : {}) };
+      const hasImg = Boolean(args.imageUrl || args.imageData);
       const ig = document.getElementById('fc-ig').checked;
       const log = document.getElementById('fc-log');
       if (!page) { log.innerHTML = '<div class="es-info">Choisissez une Page.</div>'; return; }
-      if (!args.message && !args.link && !args.imageUrl) { log.innerHTML = '<div class="es-info">Écrivez le texte de la publication.</div>'; return; }
-      if (ig && !args.imageUrl) { log.innerHTML = '<div class="es-info">Instagram exige une image : indiquez son lien https.</div>'; return; }
+      if (!args.message && !args.link && !hasImg) { log.innerHTML = '<div class="es-info">Écrivez le texte de la publication.</div>'; return; }
+      if (ig && !args.imageUrl) { log.innerHTML = `<div class="es-info">${args.imageData ? 'Pour Instagram, l’image doit être un lien https (pas un fichier) : décochez Instagram ou utilisez un lien.' : 'Instagram exige une image : indiquez son lien https.'}</div>`; return; }
       if (/\[à compléter\]/i.test(args.message)) { log.innerHTML = '<div class="es-note">⚠️ Le texte contient encore « [à compléter] » : remplacez-le (ou supprimez-le) avant de publier.</div>'; document.getElementById('fc-confirm').hidden = true; document.getElementById('fc-form').hidden = false; return; }
       if (kind === 'ask') {
         log.innerHTML = '';
         const c = document.getElementById('fc-confirm');
-        c.innerHTML = `<div class="es-note"><b>Vérifiez avant de publier (visible par tout le monde) :</b><br>Page : <b>${escapeHtml(page.name)}</b>${ig ? `<br>+ Instagram : <b>${escapeHtml(page.instagram)}</b>` : ''}${args.link ? `<br>Lien : ${escapeHtml(args.link)}` : ''}${args.imageUrl ? `<br>Image : ${escapeHtml(args.imageUrl)}` : ''}</div><pre class="gm-body">${escapeHtml(args.message)}</pre>${/\[à compléter\]/i.test(args.message) ? '<div class="es-note">⚠️ Le texte contient encore « [à compléter] ».</div>' : ''}<div class="es-acts"><button type="button" class="pri" data-fc-confirm>✅ Oui, publier</button><button type="button" data-fc-back>✏️ Modifier</button></div>`;
+        c.innerHTML = `<div class="es-note"><b>Vérifiez avant de publier (visible par tout le monde) :</b><br>Page : <b>${escapeHtml(page.name)}</b>${ig ? `<br>+ Instagram : <b>${escapeHtml(page.instagram)}</b>` : ''}${args.link ? `<br>Lien : ${escapeHtml(args.link)}` : ''}${args.imageUrl ? `<br>Image : ${escapeHtml(args.imageUrl)}` : ''}</div>${args.imageData ? `<img src="${args.imageData}" alt="" style="max-height:160px;border-radius:10px;margin:6px 0">` : ''}<pre class="gm-body">${escapeHtml(args.message)}</pre>${/\[à compléter\]/i.test(args.message) ? '<div class="es-note">⚠️ Le texte contient encore « [à compléter] ».</div>' : ''}<div class="es-acts"><button type="button" class="pri" data-fc-confirm>✅ Oui, publier</button><button type="button" data-fc-back>✏️ Modifier</button></div>`;
         c.hidden = false;
         document.getElementById('fc-form').hidden = true;
         return;
@@ -5736,7 +5769,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       log.innerHTML = '<div class="es-info">⏳ Publication…</div>';
       const done = [];
       try {
-        const d = await pluginAction('facebook', args.imageUrl ? 'photo' : 'post', { ...args, confirm: true });
+        const d = await pluginAction('facebook', hasImg ? 'photo' : 'post', { ...args, confirm: true });
         done.push(`📘 ${d.message}${d.url ? ` [Voir la publication](${d.url})` : ''}`);
         if (ig) {
           try { const g = await pluginAction('facebook', 'ig-post', { page: page.id, message: args.message, imageUrl: args.imageUrl, confirm: true }); done.push(`📸 ${g.message}${g.url ? ` [Voir](${g.url})` : ''}`); }
