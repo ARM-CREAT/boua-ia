@@ -21,6 +21,8 @@
  *   FIREBASE_PROJECT_ID (facultatif)  par défaut : boui-ia
  *   ALLOWED_ORIGINS     (facultatif)  domaines autorisés en plus, séparés par des virgules
  *   GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET (facultatif) plugin Gmail (adresse de retour : https://<site>/api/chat)
+ *   FIREBASE_SERVICE_ACCOUNT (facultatif) clé de service Firebase (JSON) pour les ⚙️ automatisations
+ *   CRON_SECRET          (facultatif) secret du déclencheur programmé (GitHub Actions / Vercel Cron)
  *   BOUA_PLUGIN_SECRET  (conseillé)   phrase secrète longue qui chiffre les jetons des plugins (GitHub, Vercel…)
  *   BOUA_ADMIN_EMAILS   (facultatif)  e-mails administrateurs (virgules) : voient le solde DeepSeek et peuvent tester les moteurs dans ⚙️ Paramètres
  */
@@ -803,6 +805,311 @@ async function gmailOAuthCallback(req) {
   }
 }
 
+/* =====================================================================================
+ * ⚙️ AUTOMATISATIONS (tâches programmées qui tournent même téléphone éteint)
+ * - Stockage : Firestore (collections « automations » et « automationResults »), accès
+ *   réservé au serveur avec la clé de service FIREBASE_SERVICE_ACCOUNT (règles : clients refusés).
+ * - Déclenchement : GET /api/chat?cron=1 avec « Authorization: Bearer <CRON_SECRET> »
+ *   (GitHub Actions toutes les heures + Vercel Cron une fois par jour en secours).
+ * - Les e-mails automatiques partent UNIQUEMENT vers les destinataires fixés et confirmés
+ *   à la création (5 maximum) ; aucune nouvelle adresse ne peut être ajoutée par l'IA.
+ * ===================================================================================== */
+const AUTO_TZ = 'Europe/Madrid';
+const AUTO_MAX_PER_USER = 10;
+const AUTO_MAX_RECIPIENTS = 5;
+let saCache = null;
+let saToken = { token: '', exp: 0 };
+
+function serviceAccount() {
+  if (saCache) return saCache;
+  const raw = env('FIREBASE_SERVICE_ACCOUNT');
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw.trim().startsWith('{') ? raw : new TextDecoder().decode(b64ToBytes(raw)));
+    if (!j.client_email || !j.private_key) return null;
+    saCache = { email: j.client_email, key: j.private_key, project: j.project_id || PROJECT_ID };
+    return saCache;
+  } catch (e) {
+    return null;
+  }
+}
+const autoReady = () => Boolean(serviceAccount());
+
+async function saAccessToken() {
+  if (saToken.token && saToken.exp > Date.now() + 60000) return saToken.token;
+  const sa = serviceAccount();
+  if (!sa) throw new Error('FIREBASE_SERVICE_ACCOUNT manquant.');
+  const pem = sa.key.replace(/\\n/g, '\n').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const key = await crypto.subtle.importKey('pkcs8', b64ToBytes(pem), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000);
+  const enc = (o) => b64u.enc(new TextEncoder().encode(JSON.stringify(o)));
+  const unsigned = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iss: sa.email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const r = await timedFetch('https://oauth2.googleapis.com/token', 15000, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${b64u.enc(sig)}` }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error('Clé de service Firebase refusée par Google.');
+  saToken = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
+  return saToken.token;
+}
+
+const fsBase = () => `https://firestore.googleapis.com/v1/projects/${serviceAccount().project}/databases/(default)/documents`;
+async function fsCall(path, { method = 'GET', body } = {}) {
+  const r = await timedFetch(fsBase() + path, 20000, {
+    method,
+    headers: { Authorization: `Bearer ${await saAccessToken()}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const txt = await r.text();
+  let j = null;
+  try { j = txt ? JSON.parse(txt) : {}; } catch (e) { j = {}; }
+  if (!r.ok) { const e = new Error(j?.error?.message || `Firestore ${r.status}`); e.status = r.status; throw e; }
+  return j;
+}
+// Documents : { uid (texte), nextRun / createdAt (nombre), active (booléen), data (JSON) }
+const fsDoc = (o) => ({ fields: Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { integerValue: String(Math.round(v)) } : { stringValue: typeof v === 'string' ? v : JSON.stringify(v) }])) });
+function fsRead(doc) {
+  const f = doc.fields || {};
+  const val = (x) => (x == null ? undefined : 'stringValue' in x ? x.stringValue : 'integerValue' in x ? Number(x.integerValue) : 'booleanValue' in x ? x.booleanValue : 'doubleValue' in x ? x.doubleValue : undefined);
+  const out = { id: doc.name.split('/').pop(), updateTime: doc.updateTime };
+  for (const [k, v] of Object.entries(f)) out[k] = val(v);
+  try { out.data = JSON.parse(out.data || '{}'); } catch (e) { out.data = {}; }
+  return out;
+}
+async function fsQuery(collection, field, op, value, limit = 50) {
+  const v = typeof value === 'number' ? { integerValue: String(value) } : typeof value === 'boolean' ? { booleanValue: value } : { stringValue: value };
+  const rows = await fsCall(':runQuery', { method: 'POST', body: { structuredQuery: { from: [{ collectionId: collection }], where: { fieldFilter: { field: { fieldPath: field }, op, value: v } }, limit } } });
+  return (rows || []).filter((r) => r.document).map((r) => fsRead(r.document));
+}
+
+/** Prochaine exécution (heure de Madrid) après « after » */
+function madridParts(ms) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: AUTO_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour % 24, min: +p.minute, wd: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(p.weekday) + 1 };
+}
+function madridToUtc(y, m, d, h, min) {
+  let guess = Date.UTC(y, m - 1, d, h, min);
+  for (let i = 0; i < 2; i++) {
+    const p = madridParts(guess);
+    const diff = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - Date.UTC(y, m - 1, d, h, min);
+    guess -= diff;
+  }
+  return guess;
+}
+export function nextRunTime(freq, after = Date.now()) {
+  const hour = Math.min(23, Math.max(0, Number(freq?.hour) || 0));
+  const minute = Math.min(59, Math.max(0, Number(freq?.minute) || 0));
+  const start = madridParts(after);
+  for (let i = 0; i < 70; i++) {
+    const dayUtc = Date.UTC(start.y, start.m - 1, start.d + i, 12);
+    const p = madridParts(dayUtc);
+    if (freq.type === 'weekly' && p.wd !== Number(freq.weekday || 1)) continue;
+    if (freq.type === 'monthly' && p.d !== Math.min(28, Math.max(1, Number(freq.day) || 1))) continue;
+    if (freq.type === 'weekdays' && p.wd > 5) continue;
+    const t = madridToUtc(p.y, p.m, p.d, hour, minute);
+    if (t > after + 30000) return t;
+  }
+  return after + 86400000;
+}
+
+function cleanAutomation(a, existing) {
+  const out = {
+    title: String(a.title || '').trim().slice(0, 80) || 'Automatisation',
+    kind: a.kind === 'reminder' ? 'reminder' : 'report',
+    prompt: String(a.prompt || '').trim().slice(0, 3000),
+    web: a.kind !== 'reminder' && Boolean(a.web),
+    freq: {
+      type: ['daily', 'weekdays', 'weekly', 'monthly'].includes(a.freq?.type) ? a.freq.type : 'daily',
+      hour: Math.min(23, Math.max(0, parseInt(a.freq?.hour, 10) || 8)),
+      minute: [0, 15, 30, 45].includes(Number(a.freq?.minute)) ? Number(a.freq.minute) : 0,
+      weekday: Math.min(7, Math.max(1, parseInt(a.freq?.weekday, 10) || 1)),
+      day: Math.min(28, Math.max(1, parseInt(a.freq?.day, 10) || 1)),
+    },
+    email: null,
+    runs: existing?.data?.runs || 0,
+    lastRun: existing?.data?.lastRun || 0,
+    lastStatus: existing?.data?.lastStatus || '',
+  };
+  if (!out.prompt) throw new Error(out.kind === 'reminder' ? 'Écrivez le texte du rappel.' : 'Écrivez la consigne de l’automatisation.');
+  return out;
+}
+
+/** Texte généré pour une tâche automatique (recherche web facultative, Gemini puis secours) */
+async function generateAutoText(prompt, web) {
+  const today = new Intl.DateTimeFormat('fr-FR', { timeZone: AUTO_TZ, dateStyle: 'full' }).format(new Date());
+  let context = '';
+  const sources = [];
+  if (web) {
+    const kw = searchKeywords(prompt) || prompt;
+    const [news, webr] = await Promise.all([searchNews(kw, 'fr').catch(() => []), searchWeb(kw, 'fr').catch(() => [])]);
+    [...news.slice(0, 8), ...webr.slice(0, 4)].forEach((s, i) => {
+      sources.push(s);
+      context += `\n[${i + 1}] ${s.title}${s.date ? ` (${s.date})` : ''} — ${s.source || ''}${s.snippet ? ` : ${s.snippet}` : ''} <${s.uri}>`;
+    });
+  }
+  const system = `Tu es BOUA AI et tu exécutes une TÂCHE AUTOMATIQUE programmée par l'utilisateur. Nous sommes le ${today}. Réponds directement avec le contenu final, en français, en Markdown clair et concis. ${web ? 'Appuie-toi sur les résultats de recherche fournis (les plus récents d’abord), cite les sources utiles par leur numéro [n] et ne présente pas comme actuel un fait ancien.' : ''} N'invente aucun chiffre, prix ou date.`;
+  const user = `${prompt}${context ? `\n\nRÉSULTATS DE RECHERCHE (${today}) :${context}` : ''}`;
+  for (const key of geminiKeys().slice(0, 3)) {
+    try {
+      const models = await resolveModels(key);
+      for (const m of models.text.filter((x) => !isBad(x)).slice(0, 2)) {
+        const r = await timedFetch(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { maxOutputTokens: 4096, temperature: 0.5 } }) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        const txt = (j.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('').trim();
+        if (txt) return { text: txt, engine: 'Gemini', sources };
+      }
+    } catch (e) {}
+  }
+  const ok = engineKeys();
+  for (const engine of ['claude', 'deepseek', 'openai']) {
+    if (!ok[engine] || engineDead(engine)) continue;
+    try {
+      const model = await resolveOtherModel(engine, ok[engine], 'chat');
+      if (engine === 'claude') {
+        const r = await timedFetch('https://api.anthropic.com/v1/messages', 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': ok.claude, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model, system, max_tokens: 4096, messages: [{ role: 'user', content: user }] }) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        const txt = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+        if (txt) return { text: txt, engine: 'Claude', sources };
+      } else {
+        const r = await timedFetch(engine === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions', 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ok[engine]}` }, body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
+        if (!r.ok) continue;
+        const j = await r.json();
+        const txt = String(j.choices?.[0]?.message?.content || '').trim();
+        if (txt) return { text: txt, engine: ENGINE_LABELS[engine], sources };
+      }
+    } catch (e) {}
+  }
+  throw new Error('Aucun moteur IA n’a pu répondre.');
+}
+
+const mdToPlain = (md) => String(md || '').replace(/\*\*|__/g, '').replace(/^#{1,6}\s*/gm, '').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)').replace(/\x60{3}[\s\S]*?\x60{3}/g, (m) => m.replace(/\x60{3}\w*/g, ''));
+
+/** Exécute une automatisation ; renvoie { ok, text, error } et enregistre le résultat */
+async function runAutomation(doc) {
+  const a = doc.data;
+  let text = '';
+  let engine = '';
+  let status = 'ok';
+  let error = '';
+  let emailed = '';
+  try {
+    if (a.kind === 'reminder') { text = a.prompt; engine = 'Rappel'; }
+    else {
+      const g = await generateAutoText(a.prompt, a.web);
+      text = g.text;
+      engine = g.engine;
+      if (g.sources.length) text += `\n\n**Sources :**\n${g.sources.slice(0, 8).map((s, i) => `${i + 1}. [${s.title}](${s.uri})${s.date ? ` — ${s.date}` : ''}`).join('\n')}`;
+    }
+    if (a.email && a.email.blob && a.email.to?.length) {
+      const sealed = await openPlugin(a.email.blob);
+      if (!sealed || sealed.p !== 'gmail' || sealed.u !== doc.uid) throw new Error('Connexion Gmail invalide : reconnectez Gmail puis enregistrez à nouveau l’automatisation.');
+      const date = new Intl.DateTimeFormat('fr-FR', { timeZone: AUTO_TZ, dateStyle: 'medium' }).format(new Date());
+      await gmailAction(sealed.t, sealed.a, 'send', { to: a.email.to.slice(0, AUTO_MAX_RECIPIENTS), subject: `${a.title} — ${date}`, body: `${mdToPlain(text)}\n\n—\nEnvoyé automatiquement par BOUA AI (automatisation « ${a.title} »). Pour l’arrêter : ⚙️ Automatisations dans BOUA AI.`, confirm: true }, () => {});
+      emailed = a.email.to.join(', ');
+    }
+  } catch (e) {
+    status = 'error';
+    error = String(e.message || e).slice(0, 300);
+  }
+  const now = Date.now();
+  try {
+    await fsCall(`/automationResults?documentId=${now}_${doc.id}`, { method: 'POST', body: fsDoc({ uid: doc.uid, createdAt: now, data: { autoId: doc.id, title: a.title, status, error, engine, emailed, text: text.slice(0, 20000) } }) });
+  } catch (e) {}
+  return { ok: status === 'ok', text, error, emailed, engine };
+}
+
+async function saveRun(doc, res) {
+  const d = { ...doc.data, runs: (doc.data.runs || 0) + 1, lastRun: Date.now(), lastStatus: res.ok ? 'ok' : `erreur : ${res.error}` };
+  await fsCall(`/automations/${doc.id}?updateMask.fieldPaths=data`, { method: 'PATCH', body: fsDoc({ data: d }) });
+}
+
+/** Tâches dues : appelé par GitHub Actions (toutes les heures) ou Vercel Cron (secours quotidien) */
+async function runDueAutomations() {
+  if (!autoReady()) return { ok: false, error: 'FIREBASE_SERVICE_ACCOUNT manquant.' };
+  const started = Date.now();
+  const due = (await fsQuery('automations', 'nextRun', 'LESS_THAN_OR_EQUAL', started, 30)).filter((d) => d.active !== false);
+  const done = [];
+  for (const d of due) {
+    if (Date.now() - started > 200000) break;
+    // Verrou : on avance nextRun AVANT d'exécuter (si un autre déclencheur l'a déjà fait, on passe)
+    try {
+      await fsCall(`/automations/${d.id}?updateMask.fieldPaths=nextRun&currentDocument.updateTime=${encodeURIComponent(d.updateTime)}`, { method: 'PATCH', body: fsDoc({ nextRun: nextRunTime(d.data.freq, Date.now()) }) });
+    } catch (e) { continue; }
+    const res = await runAutomation(d);
+    try { await saveRun(await fsCall(`/automations/${d.id}`).then(fsRead), res); } catch (e) {}
+    done.push({ id: d.id, ok: res.ok });
+  }
+  return { ok: true, due: due.length, done };
+}
+
+async function handleAutoMode(body, user, isGuest, origin) {
+  const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
+  if (isGuest) return json({ ok: false, error: 'Connectez-vous avec un compte pour utiliser les automatisations.' }, 403);
+  if (!autoReady()) return json({ ok: false, setup: true, error: 'Automatisations non configurées sur le serveur : ajoutez FIREBASE_SERVICE_ACCOUNT dans Vercel (voir le guide).' }, 503);
+  const mine = async () => (await fsQuery('automations', 'uid', 'EQUAL', user.sub, 50));
+  const own = async (id) => {
+    const d = fsRead(await fsCall(`/automations/${String(id || '').replace(/[^A-Za-z0-9_-]/g, '')}`));
+    if (d.uid !== user.sub) { const e = new Error('Automatisation introuvable.'); e.status = 404; throw e; }
+    return d;
+  };
+  try {
+    if (body.mode === 'auto-list') {
+      const [list, results] = await Promise.all([mine(), fsQuery('automationResults', 'uid', 'EQUAL', user.sub, 100)]);
+      results.sort((a, b) => b.createdAt - a.createdAt);
+      // Ménage : on garde les 40 derniers résultats
+      results.slice(40).forEach((r) => fsCall(`/automationResults/${r.id}`, { method: 'DELETE' }).catch(() => {}));
+      return json({ ok: true, items: list.map((d) => ({ id: d.id, active: d.active !== false, nextRun: d.nextRun, ...d.data, email: d.data.email ? { from: d.data.email.from, to: d.data.email.to } : null })).sort((a, b) => a.nextRun - b.nextRun), results: results.slice(0, 40).map((r) => ({ id: r.id, createdAt: r.createdAt, ...r.data })) });
+    }
+    if (body.mode === 'auto-save') {
+      const existing = body.id ? await own(body.id) : null;
+      if (!existing && (await mine()).length >= AUTO_MAX_PER_USER) return json({ ok: false, error: `${AUTO_MAX_PER_USER} automatisations maximum.` }, 400);
+      const a = cleanAutomation(body.automation || {}, existing);
+      const em = body.automation?.email;
+      if (em && em.to) {
+        const to = cleanRecipients(em.to);
+        if (!to.length) throw new Error('Destinataire e-mail manquant.');
+        if (to.length > AUTO_MAX_RECIPIENTS) throw new Error(`${AUTO_MAX_RECIPIENTS} destinataires maximum pour un envoi automatique.`);
+        const sealed = await openPlugin(em.blob || '');
+        if (!sealed || sealed.p !== 'gmail' || sealed.u !== user.sub) throw new Error('Connexion Gmail invalide : reconnectez Gmail.');
+        const others = to.filter((x) => x.toLowerCase().replace(/^.*<([^>]+)>$/, '$1') !== String(sealed.a).toLowerCase());
+        if (others.length && body.confirm !== true) return json({ ok: false, needConfirm: true, error: 'Confirmation requise pour envoyer automatiquement à d’autres personnes.' }, 428);
+        a.email = { blob: em.blob, from: sealed.a, to };
+      }
+      const nextRun = nextRunTime(a.freq, Date.now());
+      const id = existing ? existing.id : `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+      const doc = fsDoc({ uid: user.sub, active: existing ? existing.active !== false : true, nextRun, createdAt: existing?.createdAt || Date.now(), data: a });
+      if (existing) await fsCall(`/automations/${id}?updateMask.fieldPaths=data&updateMask.fieldPaths=nextRun`, { method: 'PATCH', body: doc });
+      else await fsCall(`/automations?documentId=${id}`, { method: 'POST', body: doc });
+      return json({ ok: true, id, nextRun });
+    }
+    if (body.mode === 'auto-toggle') {
+      const d = await own(body.id);
+      const active = Boolean(body.active);
+      await fsCall(`/automations/${d.id}?updateMask.fieldPaths=active&updateMask.fieldPaths=nextRun`, { method: 'PATCH', body: fsDoc({ active, nextRun: active ? nextRunTime(d.data.freq, Date.now()) : 9e15 }) });
+      return json({ ok: true, active });
+    }
+    if (body.mode === 'auto-delete') {
+      const d = await own(body.id);
+      await fsCall(`/automations/${d.id}`, { method: 'DELETE' });
+      return json({ ok: true });
+    }
+    if (body.mode === 'auto-run-now') {
+      const d = await own(body.id);
+      const res = await runAutomation(d);
+      try { await saveRun(d, res); } catch (e) {}
+      return json({ ok: res.ok, text: res.text, error: res.error, emailed: res.emailed, engine: res.engine });
+    }
+  } catch (e) {
+    return json({ ok: false, error: e.message || 'Erreur.' }, e.status === 404 ? 404 : 400);
+  }
+  return json({ ok: false, error: 'Action inconnue.' }, 400);
+}
+
 async function handlePluginMode(body, user, isGuest, origin, req) {
   const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
   if (isGuest) return json({ ok: false, error: 'Connectez-vous avec un compte (Google ou e-mail) pour utiliser les plugins.' }, 403);
@@ -1209,12 +1516,26 @@ export default async function handler(req) {
     // Retour de la connexion Google (Gmail)
     const gu = new URL(req.url);
     if (gu.searchParams.has('state') && (gu.searchParams.has('code') || gu.searchParams.has('error'))) return gmailOAuthCallback(req);
+    // ⚙️ Automatisations : déclenchement programmé (GitHub Actions / Vercel Cron)
+    if (gu.searchParams.has('cron')) {
+      const secret = env('CRON_SECRET');
+      if (!secret || (req.headers.get('authorization') || '') !== `Bearer ${secret}`) return new Response('Non autorisé', { status: 401 });
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(encoder.encode('BOUA automatisations : démarrage\n'));
+          try { controller.enqueue(encoder.encode(JSON.stringify(await runDueAutomations()) + '\n')); } catch (e) { controller.enqueue(encoder.encode(JSON.stringify({ ok: false, error: String(e.message || e) }) + '\n')); }
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
     // Diagnostic sans secret : https://boua-ia.vercel.app/api/chat
     const keys = geminiKeys();
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 38, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 39, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1261,6 +1582,7 @@ export default async function handler(req) {
 
   /* ---------- 🔌 Plugins (GitHub, Vercel, Supabase, Netlify) ---------- */
   if (body.mode === 'plugin-connect' || body.mode === 'plugin-action' || body.mode === 'plugin-oauth-start') return handlePluginMode(body, user, isGuest, origin, req);
+  if (typeof body.mode === 'string' && body.mode.startsWith('auto-')) return handleAutoMode(body, user, isGuest, origin);
 
   /* ---------- Paramètres : état des moteurs IA (aucune clé n'est jamais renvoyée) ---------- */
   if (body.mode === 'engines-status') {
@@ -1277,7 +1599,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 38, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 39, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
