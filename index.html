@@ -5947,9 +5947,17 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         m._busy = true;
         try {
           const s = await pluginAction('youtube', 'upload-start', { ...args, size: m._file.size, type: m._file.type || 'video/mp4', confirm: true });
+          log.innerHTML = '<div class="es-info">⏳ Ouverture de la session YouTube…</div>';
+          const ir = await fetch(s.initUrl, { method: 'POST', headers: { Authorization: `Bearer ${s.accessToken}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(s.size), 'X-Upload-Content-Type': s.type }, body: JSON.stringify(s.meta) });
+          const uploadUrl = ir.headers.get('location');
+          if (!ir.ok || !uploadUrl) {
+            const ej = await ir.json().catch(() => ({}));
+            const reason = ej.error?.errors?.[0]?.reason || '';
+            throw new Error(reason === 'quotaExceeded' || reason === 'uploadLimitExceeded' ? 'Limite d’envois YouTube atteinte pour aujourd’hui : réessayez demain.' : reason === 'youtubeSignupRequired' ? 'Ce compte Google n’a pas encore de chaîne YouTube.' : `YouTube refuse l’envoi : ${String(ej.error?.message || ir.status).slice(0, 200)}`);
+          }
           const res = await new Promise((resolve, reject) => {
             const x = new XMLHttpRequest();
-            x.open('PUT', s.uploadUrl);
+            x.open('PUT', uploadUrl);
             x.setRequestHeader('Content-Type', m._file.type || 'video/mp4');
             x.upload.onprogress = (ev) => { if (ev.lengthComputable) log.innerHTML = `<div class="es-info">⬆️ Envoi : ${Math.round((ev.loaded / ev.total) * 100)} % — gardez cette page ouverte<div style="height:8px;background:#e2e8f0;border-radius:6px;margin-top:6px"><div style="height:8px;width:${Math.round((ev.loaded / ev.total) * 100)}%;background:#ef4444;border-radius:6px"></div></div></div>`; };
             x.onload = () => { try { const j = JSON.parse(x.responseText || '{}'); if (x.status >= 200 && x.status < 300 && j.id) resolve(j); else reject(new Error(j.error?.message || `YouTube a refusé le fichier (${x.status}).`)); } catch (err) { reject(new Error(`Réponse YouTube illisible (${x.status}).`)); } };
