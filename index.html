@@ -5744,6 +5744,9 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       try {
         const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `PAGE FACEBOOK : ${page?.name || ''}${document.getElementById('fc-link').value.trim() ? `\nLIEN À PARTAGER (écris-le tel quel dans le texte) : ${document.getElementById('fc-link').value.trim()}` : ''}\nCONSIGNE : ${ask}` }] }], systemInstruction: 'Tu rédiges une publication Facebook pour une Page : courte, claire, chaleureuse, avec quelques emojis adaptés et un appel à l’action si utile, dans la langue de la consigne. N’invente aucun prix, date, lieu, chiffre ou citation absent de la consigne : écris [à compléter]. Texte brut uniquement : pas de Markdown (ni **, ni #), Facebook ne l’affiche pas. Réponds UNIQUEMENT avec le texte de la publication.', speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true });
         document.getElementById('fc-msg').value = String(txt || '').replace(/^```\w*\n?|```$/g, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[*-]\s+/gm, '• ').trim();
+        const lk = document.getElementById('fc-link').value.trim();
+        const ta = document.getElementById('fc-msg');
+        if (lk && !ta.value.includes(lk.replace(/\/$/, ''))) ta.value = `${ta.value.replace(/\s*:\s*$/, ' :')}${/:\s*$/.test(ta.value) ? ' ' : '\n\n👉 '}${lk}`;
         log.innerHTML = '<div class="es-info">✅ Texte rédigé : relisez et complétez les [à compléter] avant de publier.</div>';
       } catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
     }
