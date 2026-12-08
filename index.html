@@ -5597,9 +5597,11 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       const m = document.getElementById('fb-compose');
       const page = (m._pages || []).find((p) => p.id === document.getElementById('fc-page').value);
       if (!ask) { log.innerHTML = '<div class="es-info">Écrivez d’abord ce que BOUA doit rédiger.</div>'; return; }
+      const askUrl = (ask.match(/https:\/\/[^\s<>"«»]+/i) || [''])[0].replace(/[.,;:!?)]+$/, '');
+      if (askUrl && !document.getElementById('fc-link').value.trim() && !/\.(jpe?g|png)(\?|$)/i.test(askUrl)) document.getElementById('fc-link').value = askUrl;
       log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
       try {
-        const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `PAGE FACEBOOK : ${page?.name || ''}\nCONSIGNE : ${ask}` }] }], systemInstruction: 'Tu rédiges une publication Facebook pour une Page : courte, claire, chaleureuse, avec quelques emojis adaptés et un appel à l’action si utile, dans la langue de la consigne. N’invente aucun prix, date, lieu, chiffre ou citation absent de la consigne : écris [à compléter]. Réponds UNIQUEMENT avec le texte de la publication.', speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true });
+        const txt = await cloudText({ contents: [{ role: 'user', parts: [{ text: `PAGE FACEBOOK : ${page?.name || ''}${document.getElementById('fc-link').value.trim() ? `\nLIEN À PARTAGER (écris-le tel quel dans le texte) : ${document.getElementById('fc-link').value.trim()}` : ''}\nCONSIGNE : ${ask}` }] }], systemInstruction: 'Tu rédiges une publication Facebook pour une Page : courte, claire, chaleureuse, avec quelques emojis adaptés et un appel à l’action si utile, dans la langue de la consigne. N’invente aucun prix, date, lieu, chiffre ou citation absent de la consigne : écris [à compléter]. Réponds UNIQUEMENT avec le texte de la publication.', speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true });
         document.getElementById('fc-msg').value = String(txt || '').replace(/^```\w*\n?|```$/g, '').trim();
         log.innerHTML = '<div class="es-info">✅ Texte rédigé : relisez et complétez les [à compléter] avant de publier.</div>';
       } catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
@@ -5613,6 +5615,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       if (!page) { log.innerHTML = '<div class="es-info">Choisissez une Page.</div>'; return; }
       if (!args.message && !args.link && !args.imageUrl) { log.innerHTML = '<div class="es-info">Écrivez le texte de la publication.</div>'; return; }
       if (ig && !args.imageUrl) { log.innerHTML = '<div class="es-info">Instagram exige une image : indiquez son lien https.</div>'; return; }
+      if (/\[à compléter\]/i.test(args.message)) { log.innerHTML = '<div class="es-note">⚠️ Le texte contient encore « [à compléter] » : remplacez-le (ou supprimez-le) avant de publier.</div>'; document.getElementById('fc-confirm').hidden = true; document.getElementById('fc-form').hidden = false; return; }
       if (kind === 'ask') {
         log.innerHTML = '';
         const c = document.getElementById('fc-confirm');
