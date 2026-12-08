@@ -4452,6 +4452,7 @@ contenu complet du document
       supabase: { icon: '🟩', nom: 'Supabase', desc: 'Bases de données : voir vos projets, lancer des requêtes SQL, récupérer l’URL et la clé publique.', tokenUrl: 'https://supabase.com/dashboard/account/tokens', tokenHelp: 'Bouton « Generate new token », nom « BOUA AI ».', actions: [['projects', '🗄 Mes projets'], ['sql', '🧮 Requête SQL'], ['keys', '🔑 URL + clé publique']] },
       netlify: { icon: '◆', nom: 'Netlify', desc: 'Autre hébergeur gratuit : publier un site en un clic.', tokenUrl: 'https://app.netlify.com/user/applications#personal-access-tokens', tokenHelp: 'Section « Personal access tokens » → « New access token ».', actions: [['sites', '🌐 Mes sites']] },
       gmail: { icon: '📧', nom: 'Gmail', desc: 'Lire vos e-mails, rédiger avec BOUA et envoyer (toujours après votre confirmation).', oauth: true, actions: [['inbox', '📥 Boîte de réception'], ['compose', '✉️ Écrire un e-mail']] },
+      youtube: { icon: '▶️', nom: 'YouTube', desc: 'Envoyer des vidéos (titre, description et tags rédigés par BOUA), voir vos statistiques, répondre aux commentaires — toujours après votre confirmation.', oauth: true, oauthLabel: 'Se connecter avec Google (YouTube)', actions: [['videos', '🎬 Mes vidéos'], ['upload', '⬆️ Envoyer une vidéo']] },
       facebook: { icon: '📘', nom: 'Facebook', desc: 'Publier sur vos Pages Facebook (et Instagram professionnel relié), textes rédigés avec BOUA — toujours après votre confirmation.', oauth: true, oauthLabel: 'Se connecter avec Facebook', actions: [['pages', '📄 Mes Pages'], ['compose', '📝 Publier']] },
       firebase: { icon: '🔥', nom: 'Firebase', desc: 'Bientôt : créer les bases Firestore et l’authentification de vos applications.', soon: true },
       drive: { icon: '📁', nom: 'Google Drive', desc: 'Bientôt : enregistrer et ouvrir vos fichiers.', soon: true },
@@ -4558,7 +4559,9 @@ contenu complet du document
     }
     async function handlePluginsClick(e) {
       const oa = e.target.closest('[data-pl-oauth]');
-      if (oa) { const box = document.querySelector(`[data-pl-out="${oa.dataset.plOauth}"]`); if (oa.dataset.plOauth === 'facebook') fbConnect(box); else gmailConnect(box); return; }
+      if (oa) { const box = document.querySelector(`[data-pl-out="${oa.dataset.plOauth}"]`); if (oa.dataset.plOauth === 'facebook') fbConnect(box); else if (oa.dataset.plOauth === 'youtube') ytConnect(box); else gmailConnect(box); return; }
+      const ya = e.target.closest('[data-pl-act^="youtube:"]');
+      if (ya) { if (ya.dataset.plAct.endsWith(':upload')) openYtUpload({}); else ytVideosHtml(document.querySelector('[data-pl-out="youtube"]')); return; }
       const fa = e.target.closest('[data-pl-act^="facebook:"]');
       if (fa) {
         if (fa.dataset.plAct.endsWith(':compose')) { document.getElementById('engine-settings-modal')?.classList.remove('open'); openFbCompose({}); return; }
@@ -5812,6 +5815,178 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       chat.messages.push({ role: 'assistant', content: '📘 J’ouvre la fenêtre de publication avec un texte rédigé par BOUA. **Rien n’est publié sans votre confirmation** : relisez, choisissez la Page, puis appuyez sur « Publier… ».' });
       await openFbCompose({ ask: q, link: /\.(jpe?g|png)(\?|$)/i.test(link) ? '' : link, imageUrl: /\.(jpe?g|png)(\?|$)/i.test(link) ? link : '' });
       setTimeout(() => { if (document.getElementById('fc-ai-ask')) fbAiWrite(); }, 50);
+      return true;
+    }
+
+    /* ---------------- ▶️ YouTube : vidéos, statistiques, commentaires, envoi de vidéos (toujours confirmé) ---------------- */
+    const ytFmt = (n) => Number(n || 0).toLocaleString('fr-FR');
+    const ytPriv = { public: '🌍 Public', unlisted: '🔗 Non répertoriée', private: '🔒 Privée' };
+    async function ytConnect(out) {
+      if (isAndroidApp()) { out.innerHTML = '<div class="es-note">📱 Google n’autorise pas sa connexion à l’intérieur d’une application. Connectez YouTube une fois depuis le <b>site</b> https://boua-ia.vercel.app (même compte BOUA) : la connexion apparaîtra ensuite ici automatiquement.</div>'; return; }
+      out.innerHTML = '<div class="es-info">⏳ Ouverture de Google…</div>';
+      try { const d = await pluginCall({ mode: 'plugin-oauth-start', plugin: 'youtube' }); location.href = d.url; }
+      catch (err) { out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+    function ytVideosBlock(d) {
+      const c = d.channel || {};
+      return `<div class="gm-item"><div class="gm-subj">▶️ <a href="${escapeHtml(c.url || '#')}" target="_blank" rel="noopener">${escapeHtml(c.title || '')}</a></div><div class="gm-snip">👥 ${ytFmt(c.subscribers)} abonnés · 👁️ ${ytFmt(c.views)} vues · 🎬 ${ytFmt(c.videos)} vidéos</div></div>` +
+        ((d.items || []).map((v) => `<div class="gm-item"><div class="gm-subj"><a href="${escapeHtml(v.url)}" target="_blank" rel="noopener">${escapeHtml(v.title)}</a></div><div class="gm-snip">${ytPriv[v.privacy] || escapeHtml(v.privacy)} · 👁️ ${ytFmt(v.views)} · 👍 ${ytFmt(v.likes)} · 💬 ${ytFmt(v.comments)}${v.date ? ` · ${escapeHtml(new Date(v.date).toLocaleDateString('fr-FR'))}` : ''}</div><div class="ag-acts"><button type="button" data-yt-comments="${escapeHtml(v.id)}">💬 Commentaires</button><button type="button" data-yt-edit="${escapeHtml(v.id)}" data-yt-title="${escapeHtml(v.title)}">✏️ Modifier</button><a href="https://studio.youtube.com/video/${escapeHtml(v.id)}/edit" target="_blank" rel="noopener">⚙️ Studio ↗</a></div><div data-yt-box="${escapeHtml(v.id)}"></div></div>`).join('') || '<div class="es-info">Aucune vidéo pour le moment.</div>');
+    }
+    async function ytVideosHtml(out) {
+      out.innerHTML = '<div class="es-info">⏳ Chargement de votre chaîne…</div>';
+      try { out.innerHTML = ytVideosBlock(await pluginAction('youtube', 'videos', {})); }
+      catch (err) { out.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; renderPluginsSectionIfReconnect('youtube'); }
+    }
+    async function ytComments(id, box) {
+      box.innerHTML = '<div class="es-info">⏳ Commentaires…</div>';
+      try {
+        const d = await pluginAction('youtube', 'comments', { videoId: id });
+        box.innerHTML = (d.items || []).map((c) => `<div class="gm-snip" style="margin-top:6px"><b>${escapeHtml(c.author)}</b> : ${escapeHtml(c.text)}${c.replies ? ` <i>(${c.replies} réponse(s))</i>` : ''}<div class="ag-acts"><button type="button" data-yt-reply="${escapeHtml(c.id)}" data-yt-ctext="${escapeHtml(c.text.slice(0, 500))}">↩️ Répondre</button></div><div data-yt-rbox="${escapeHtml(c.id)}"></div></div>`).join('') || '<div class="es-info">Aucun commentaire.</div>';
+      } catch (err) { box.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+    function ytReplyForm(cid, ctext, box) {
+      box.innerHTML = `<textarea class="pl-input gm-ta" rows="3" data-yt-rtext="${escapeHtml(cid)}" maxlength="2000" placeholder="Votre réponse…"></textarea><div class="ag-acts"><button type="button" data-yt-rai="${escapeHtml(cid)}">✨ Suggérer</button><button type="button" class="pri" data-yt-rsend="${escapeHtml(cid)}">📤 Répondre…</button></div><div data-yt-rlog="${escapeHtml(cid)}"></div>`;
+      box.dataset.ctext = ctext;
+    }
+    async function ytAi(system, user) {
+      return String(await cloudText({ contents: [{ role: 'user', parts: [{ text: user }] }], systemInstruction: system, speed: 'fast', lang: state.lang, maxTokens: 1500, temperature: 0.7, engine: 'auto', task: 'chat', noSearch: true }) || '').replace(/^```\w*\n?|```$/g, '').trim();
+    }
+    async function ytReplyAction(cid, kind) {
+      const ta = document.querySelector(`[data-yt-rtext="${cid}"]`); const log = document.querySelector(`[data-yt-rlog="${cid}"]`);
+      const box = document.querySelector(`[data-yt-rbox="${cid}"]`);
+      if (kind === 'ai') {
+        log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
+        try { ta.value = (await ytAi('Tu réponds à un commentaire YouTube au nom du créateur de la chaîne : court, poli, chaleureux, dans la langue du commentaire, sans Markdown. N’invente aucun fait. Réponds UNIQUEMENT avec le texte de la réponse.', `COMMENTAIRE : ${box.dataset.ctext || ''}`)).replace(/\*\*(.+?)\*\*/g, '$1'); log.innerHTML = '<div class="es-info">Relisez avant de publier.</div>'; }
+        catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        return;
+      }
+      const text = ta.value.trim();
+      if (!text) { log.innerHTML = '<div class="es-info">Écrivez la réponse.</div>'; return; }
+      if (kind === 'ask') { log.innerHTML = `<div class="es-note">Cette réponse sera <b>publique</b> sous le commentaire :<pre class="gm-body">${escapeHtml(text)}</pre><div class="ag-acts"><button type="button" class="pri" data-yt-rok="${escapeHtml(cid)}">✅ Oui, publier</button></div></div>`; return; }
+      log.innerHTML = '<div class="es-info">⏳ Publication…</div>';
+      try { const d = await pluginAction('youtube', 'reply', { commentId: cid, text, confirm: true }); log.innerHTML = `<div class="es-note">✅ ${escapeHtml(d.message)}</div>`; ta.disabled = true; }
+      catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+    }
+    function ytModal(id, title, inner) {
+      let m = document.getElementById(id);
+      if (!m) { m = document.createElement('div'); m.id = id; m.className = 'bm-overlay'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); document.body.appendChild(m); m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-yt-close]')) { if (!m._busy) m.classList.remove('open'); } }); }
+      m.innerHTML = `<div class="bm-box"><div class="es-head"><h2>${title}</h2><button type="button" class="es-x" data-yt-close aria-label="Fermer">✕</button></div><div class="es-body">${inner}</div></div>`;
+      m.classList.add('open');
+      return m;
+    }
+    async function ytMetaAi(ask, ctx) {
+      const raw = await ytAi('Tu prépares la fiche d’une vidéo YouTube. Réponds UNIQUEMENT en JSON {"titre":"…","description":"…","tags":["…"]} : titre accrocheur de 70 caractères maximum, description claire de 3 à 8 lignes avec appel à l’action, 5 à 12 tags, dans la langue de la consigne, sans Markdown. N’invente aucun prix, date, lieu, nom ou chiffre absent : écris [à compléter].', `${ctx}\nCONSIGNE : ${ask}`);
+      const j = JSON.parse((raw.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+      return { title: String(j.titre || j.title || '').slice(0, 100), description: String(j.description || '').replace(/\*\*(.+?)\*\*/g, '$1').slice(0, 5000), tags: (Array.isArray(j.tags) ? j.tags : []).map(String).slice(0, 30).join(', ') };
+    }
+    function ytEdit(id, title) {
+      const m = ytModal('yt-edit', '✏️ Modifier la vidéo', `<label class="pl-lab">Titre<input id="ye-title" class="pl-input" maxlength="100" value="${escapeHtml(title)}"></label><label class="pl-lab">Description<textarea id="ye-desc" class="pl-input gm-ta" rows="6" maxlength="5000" placeholder="(laisser vide pour ne pas changer)"></textarea></label><label class="pl-lab">Tags (séparés par des virgules)<input id="ye-tags" class="pl-input" placeholder="(laisser vide pour ne pas changer)"></label><div class="es-acts"><input id="ye-ask" class="pl-input" placeholder="✨ Dites à BOUA comment améliorer (ex. titre plus accrocheur)"><button type="button" data-ye-ai>✨ Rédiger</button></div><div class="es-acts"><button type="button" class="pri" data-ye-save>💾 Enregistrer…</button><button type="button" data-yt-close>Annuler</button></div><div id="ye-log"></div>`);
+      m.onclick = async (e) => {
+        const log = document.getElementById('ye-log');
+        if (e.target.closest('[data-ye-ai]')) {
+          log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
+          try { const r = await ytMetaAi(document.getElementById('ye-ask').value.trim() || 'améliore le titre et écris une bonne description', `TITRE ACTUEL : ${title}`); if (r.title) document.getElementById('ye-title').value = r.title; document.getElementById('ye-desc').value = r.description; document.getElementById('ye-tags').value = r.tags; log.innerHTML = '<div class="es-info">Relisez et complétez les [à compléter].</div>'; }
+          catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        }
+        const sv = e.target.closest('[data-ye-save]'); const ok = e.target.closest('[data-ye-ok]');
+        if (sv || ok) {
+          const args = { videoId: id, title: document.getElementById('ye-title').value.trim() };
+          const ds = document.getElementById('ye-desc').value; const tg = document.getElementById('ye-tags').value;
+          if (ds.trim()) args.description = ds; if (tg.trim()) args.tags = tg;
+          if (/\[à compléter\]/i.test(`${args.title} ${ds}`)) { log.innerHTML = '<div class="es-note">⚠️ Remplacez les « [à compléter] » avant d’enregistrer.</div>'; return; }
+          if (sv) { log.innerHTML = `<div class="es-note">Les modifications seront <b>visibles publiquement</b> sur YouTube.</div><div class="es-acts"><button type="button" class="pri" data-ye-ok>✅ Oui, enregistrer</button></div>`; return; }
+          log.innerHTML = '<div class="es-info">⏳ Enregistrement…</div>';
+          try { const d = await pluginAction('youtube', 'update', { ...args, confirm: true }); log.innerHTML = `<div class="es-note">✅ ${escapeHtml(d.message)}</div>`; showToast('▶️ Vidéo mise à jour ✅', 'success'); }
+          catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        }
+      };
+    }
+    function openYtUpload(pre = {}) {
+      if (!pluginAccounts('youtube').length) { showToast('Connectez d’abord YouTube dans ⚙️ Paramètres → Plugins.', 'error'); openEngineSettings('plugins'); return; }
+      document.getElementById('engine-settings-modal')?.classList.remove('open');
+      const m = ytModal('yt-upload', '⬆️ Envoyer une vidéo sur YouTube', `
+        <div class="es-acts"><button type="button" data-yu-pick>📁 Choisir une vidéo</button><button type="button" data-yu-rec>🎥 Filmer</button></div>
+        <input id="yu-file" type="file" accept="video/*" hidden><input id="yu-rec" type="file" accept="video/*" capture="environment" hidden>
+        <div id="yu-fname" class="es-info"></div>
+        <div class="es-acts"><input id="yu-ask" class="pl-input" placeholder="✨ De quoi parle la vidéo ? BOUA écrit le titre, la description et les tags" value="${escapeHtml(pre.ask || '')}"><button type="button" data-yu-ai>✨ Rédiger</button></div>
+        <label class="pl-lab">Titre<input id="yu-title" class="pl-input" maxlength="100"></label>
+        <label class="pl-lab">Description<textarea id="yu-desc" class="pl-input gm-ta" rows="6" maxlength="5000"></textarea></label>
+        <label class="pl-lab">Tags (séparés par des virgules)<input id="yu-tags" class="pl-input"></label>
+        <label class="pl-lab">Visibilité<select id="yu-priv" class="pl-sel"><option value="private">🔒 Privée</option><option value="unlisted">🔗 Non répertoriée</option><option value="public">🌍 Publique</option></select></label>
+        <div class="pl-lab">Cette vidéo est-elle conçue pour les enfants ? (obligatoire)<label class="pl-check"><input type="radio" name="yu-kids" value="no"> Non, elle n’est pas conçue pour les enfants</label><label class="pl-check"><input type="radio" name="yu-kids" value="yes"> Oui, elle est conçue pour les enfants</label></div>
+        <div class="es-note">ℹ️ Tant que l’application Google « BOUA AI » n’a pas passé l’audit YouTube, YouTube met les vidéos envoyées en <b>privé</b> : passez-les ensuite en Public dans YouTube Studio (10 secondes).</div>
+        <div class="es-acts"><button type="button" class="pri" data-yu-ask>⬆️ Envoyer…</button><button type="button" data-yt-close>Annuler</button></div>
+        <div id="yu-confirm"></div><div id="yu-log"></div>`);
+      m._file = null;
+      const pick = (f) => { if (!f) return; if (!f.type.startsWith('video/')) { showToast('Choisissez une vidéo.', 'error'); return; } m._file = f; document.getElementById('yu-fname').textContent = `🎬 ${f.name} — ${(f.size / 1048576).toFixed(1)} Mo`; if (!document.getElementById('yu-title').value) document.getElementById('yu-title').value = f.name.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 100); };
+      m.querySelector('#yu-file').onchange = (e) => { pick(e.target.files[0]); e.target.value = ''; };
+      m.querySelector('#yu-rec').onchange = (e) => { pick(e.target.files[0]); e.target.value = ''; };
+      m.onclick = async (e) => {
+        const log = document.getElementById('yu-log');
+        if (e.target.closest('[data-yu-pick]')) return document.getElementById('yu-file').click();
+        if (e.target.closest('[data-yu-rec]')) return document.getElementById('yu-rec').click();
+        if (e.target.closest('[data-yu-ai]')) {
+          const ask = document.getElementById('yu-ask').value.trim();
+          if (!ask) { log.innerHTML = '<div class="es-info">Dites d’abord à BOUA de quoi parle la vidéo.</div>'; return; }
+          log.innerHTML = '<div class="es-info">✨ BOUA rédige…</div>';
+          try { const r = await ytMetaAi(ask, `FICHIER : ${m._file?.name || '(pas encore choisi)'}`); document.getElementById('yu-title').value = r.title; document.getElementById('yu-desc').value = r.description; document.getElementById('yu-tags').value = r.tags; log.innerHTML = '<div class="es-info">✅ Relisez et complétez les [à compléter].</div>'; }
+          catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+          return;
+        }
+        const ask = e.target.closest('[data-yu-ask]'); const go = e.target.closest('[data-yu-ok]');
+        if (!ask && !go) return;
+        const kid = document.querySelector('input[name="yu-kids"]:checked')?.value;
+        const args = { title: document.getElementById('yu-title').value.trim(), description: document.getElementById('yu-desc').value, tags: document.getElementById('yu-tags').value, privacy: document.getElementById('yu-priv').value, forKids: kid === 'yes' };
+        if (!m._file) { log.innerHTML = '<div class="es-info">Choisissez d’abord une vidéo.</div>'; return; }
+        if (!args.title) { log.innerHTML = '<div class="es-info">Donnez un titre à la vidéo.</div>'; return; }
+        if (!kid) { log.innerHTML = '<div class="es-info">Indiquez si la vidéo est conçue pour les enfants (obligation YouTube).</div>'; return; }
+        if (/\[à compléter\]/i.test(`${args.title} ${args.description}`)) { log.innerHTML = '<div class="es-note">⚠️ Remplacez les « [à compléter] » avant d’envoyer.</div>'; return; }
+        if (ask) { document.getElementById('yu-confirm').innerHTML = `<div class="es-note"><b>Vérifiez avant l’envoi :</b><br>🎬 ${escapeHtml(m._file.name)} (${(m._file.size / 1048576).toFixed(1)} Mo)<br>Titre : <b>${escapeHtml(args.title)}</b><br>Visibilité demandée : ${ytPriv[args.privacy]}<br>Pour les enfants : ${args.forKids ? 'Oui' : 'Non'}</div><div class="es-acts"><button type="button" class="pri" data-yu-ok>✅ Oui, envoyer</button></div>`; log.innerHTML = ''; return; }
+        document.getElementById('yu-confirm').innerHTML = '';
+        log.innerHTML = '<div class="es-info">⏳ Préparation de l’envoi…</div>';
+        m._busy = true;
+        try {
+          const s = await pluginAction('youtube', 'upload-start', { ...args, size: m._file.size, type: m._file.type || 'video/mp4', confirm: true });
+          const res = await new Promise((resolve, reject) => {
+            const x = new XMLHttpRequest();
+            x.open('PUT', s.uploadUrl);
+            x.setRequestHeader('Content-Type', m._file.type || 'video/mp4');
+            x.upload.onprogress = (ev) => { if (ev.lengthComputable) log.innerHTML = `<div class="es-info">⬆️ Envoi : ${Math.round((ev.loaded / ev.total) * 100)} % — gardez cette page ouverte<div style="height:8px;background:#e2e8f0;border-radius:6px;margin-top:6px"><div style="height:8px;width:${Math.round((ev.loaded / ev.total) * 100)}%;background:#ef4444;border-radius:6px"></div></div></div>`; };
+            x.onload = () => { try { const j = JSON.parse(x.responseText || '{}'); if (x.status >= 200 && x.status < 300 && j.id) resolve(j); else reject(new Error(j.error?.message || `YouTube a refusé le fichier (${x.status}).`)); } catch (err) { reject(new Error(`Réponse YouTube illisible (${x.status}).`)); } };
+            x.onerror = () => reject(new Error('Connexion interrompue pendant l’envoi : vérifiez Internet et réessayez.'));
+            x.send(m._file);
+          });
+          const pv = res.status?.privacyStatus || 'private';
+          log.innerHTML = `<div class="es-note">✅ Vidéo envoyée !<br>Visibilité actuelle : ${ytPriv[pv] || pv}${pv === 'private' && args.privacy !== 'private' ? ' — YouTube l’a mise en privé : passez-la en Public dans Studio.' : ''}<br><a href="https://youtu.be/${escapeHtml(res.id)}" target="_blank" rel="noopener">▶️ Voir la vidéo</a> · <a href="https://studio.youtube.com/video/${escapeHtml(res.id)}/edit" target="_blank" rel="noopener">⚙️ Ouvrir dans YouTube Studio</a><br>YouTube traite la vidéo pendant quelques minutes.</div>`;
+          showToast('▶️ Vidéo envoyée sur YouTube ✅', 'success');
+          const chat = getActiveChat();
+          if (chat) { chat.messages.push({ role: 'assistant', content: `▶️ Vidéo envoyée sur YouTube : **${args.title}**\n\n[Voir la vidéo](https://youtu.be/${res.id}) · [YouTube Studio](https://studio.youtube.com/video/${res.id}/edit)${pv === 'private' ? '\n\n🔒 Elle est en privé : passez-la en Public dans YouTube Studio quand vous voulez.' : ''}` }); persistChats(); renderMessages(); }
+        } catch (err) { log.innerHTML = `<div class="es-info">❌ ${escapeHtml(err.message)}</div>`; }
+        m._busy = false;
+      };
+    }
+    document.addEventListener('click', (e) => {
+      const c = e.target.closest?.('[data-yt-comments]'); if (c) { const box = document.querySelector(`[data-yt-box="${c.dataset.ytComments}"]`); if (box) ytComments(c.dataset.ytComments, box); return; }
+      const ed = e.target.closest?.('[data-yt-edit]'); if (ed) { ytEdit(ed.dataset.ytEdit, ed.dataset.ytTitle || ''); return; }
+      const rp = e.target.closest?.('[data-yt-reply]'); if (rp) { const box = document.querySelector(`[data-yt-rbox="${rp.dataset.ytReply}"]`); if (box) ytReplyForm(rp.dataset.ytReply, rp.dataset.ytCtext || '', box); return; }
+      const ra = e.target.closest?.('[data-yt-rai]'); if (ra) return ytReplyAction(ra.dataset.ytRai, 'ai');
+      const rs = e.target.closest?.('[data-yt-rsend]'); if (rs) return ytReplyAction(rs.dataset.ytRsend, 'ask');
+      const ro = e.target.closest?.('[data-yt-rok]'); if (ro) return ytReplyAction(ro.dataset.ytRok, 'send');
+    });
+    /* Depuis la discussion : « mes vidéos youtube », « statistiques youtube », « envoie une vidéo sur youtube » */
+    async function ytChatIntent(chat, q) {
+      const t = String(q || '').toLowerCase();
+      if (!/(?<!\p{L})(youtube|yt)(?!\p{L})/u.test(t)) return false;
+      const wantsList = /(mes|ma|liste|derni[èe]res?)\s+(vid[ée]os?|cha[iî]ne)|statistiques?|stats|abonn[ée]s|vues/u.test(t);
+      const wantsUpload = /(?<!\p{L})(publie[rz]?|poste[rz]?|envoie[rz]?|mets?|mettre|charge[rz]?|t[ée]l[ée]verse[rz]?|upload)(?!\p{L})/u.test(t) && /vid[ée]o/u.test(t);
+      if (!wantsList && !wantsUpload) return false;
+      if (!pluginAccounts('youtube').length) { chat.messages.push({ role: 'assistant', content: '▶️ YouTube n’est pas encore connecté. Ouvrez **⚙️ Paramètres → Plugins → YouTube** et appuyez sur « Se connecter avec Google ».' }); return true; }
+      if (wantsUpload) { chat.messages.push({ role: 'assistant', content: '▶️ J’ouvre la fenêtre d’envoi YouTube. Choisissez la vidéo : BOUA rédige le titre, la description et les tags. **Rien n’est envoyé sans votre confirmation.**' }); openYtUpload({ ask: q }); return true; }
+      try {
+        const d = await pluginAction('youtube', 'videos', {});
+        const c = d.channel || {};
+        chat.messages.push({ role: 'assistant', content: `▶️ **${c.title}** — ${ytFmt(c.subscribers)} abonnés · ${ytFmt(c.views)} vues · ${ytFmt(c.videos)} vidéos\n\n` + ((d.items || []).map((v) => `- [${v.title}](${v.url}) — ${ytPriv[v.privacy] || v.privacy} · 👁️ ${ytFmt(v.views)} · 👍 ${ytFmt(v.likes)} · 💬 ${ytFmt(v.comments)}`).join('\n') || '_Aucune vidéo pour le moment._') });
+      } catch (err) { chat.messages.push({ role: 'assistant', content: `▶️ ❌ ${err.message}` }); }
       return true;
     }
 
@@ -8703,6 +8878,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           return;
         }
         // Plugins : « publie mon site », « mes dépôts GitHub »…
+        if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && (await ytChatIntent(chat, queryText))) return;
         if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && (await fbChatIntent(chat, queryText))) return;
         if (!opts.videoSb && !opts.compare && (await pluginChatIntent(chat, queryText))) return;
         if (!opts.videoSb && !opts.compare && state.mode !== 'agence' && autoChatIntent(chat, queryText)) return;
