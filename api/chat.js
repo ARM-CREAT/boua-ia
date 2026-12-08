@@ -950,7 +950,7 @@ async function facebookOAuthCallback(req, st) {
         (dj.data?.granular_scopes || []).forEach((g) => { if (/^pages_/.test(g.scope)) (g.target_ids || []).forEach((id) => ids.add(String(id))); });
         diag.accordees = ids.size;
         for (const id of [...ids].slice(0, 10)) {
-          try { raw.push(await FB(`/${id}`, longTok, { body: { fields: `id,name,access_token,tasks${fbWantsInstagram() ? ',instagram_business_account{id,username}' : ''}` } })); }
+          try { raw.push(await FB(`/${id}`, longTok, { body: { fields: `id,name,access_token${fbWantsInstagram() ? ',instagram_business_account{id,username}' : ''}` } })); }
           catch (e) { diag.err = String(e.message || '').slice(0, 80); }
         }
         raw = raw.filter((p) => p.access_token);
@@ -961,7 +961,7 @@ async function facebookOAuthCallback(req, st) {
     const pages = (canPost.length ? canPost : raw)
       .slice(0, 10)
       .map((p) => ({ id: String(p.id), name: String(p.name || p.id).slice(0, 100), t: p.access_token, ...(p.instagram_business_account?.id ? { ig: { id: String(p.instagram_business_account.id), username: String(p.instagram_business_account.username || '') } } : {}) }));
-    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v41 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
+    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v42 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
     const account = String(me.name || 'Facebook').slice(0, 80);
     const blob = await sealPlugin({ p: 'facebook', t: { pages }, u: st.u, a: account, at: Date.now() });
     const label = `${account} — ${pages.map((p) => p.name).join(', ')}`.slice(0, 160);
@@ -1726,7 +1726,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 41, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 42, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1790,7 +1790,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 41, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 42, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
