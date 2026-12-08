@@ -672,6 +672,10 @@
                   <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                 </button>
 
+                <button id="btn-camera" type="button" title="Appareil photo / scanner de documents" aria-label="Appareil photo / scanner" class="p-2.5 rounded-xl text-zinc-400 hover:text-emerald-300 hover:bg-zinc-900 transition shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                </button>
+
                 <button id="btn-mic-dictation" type="button" title="Dictée vocale" class="p-2.5 rounded-xl text-zinc-400 hover:text-emerald-300 hover:bg-zinc-900 transition shrink-0">
                   <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
                 </button>
@@ -5501,6 +5505,111 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       return true;
     }
 
+    /* ---------------- 📷 Appareil photo & scanner de documents ---------------- */
+    const cam = { stream: null, facing: 'environment', mode: 'photo', shots: 0 };
+    function camStop() { try { cam.stream?.getTracks().forEach((t) => t.stop()); } catch (e) {} cam.stream = null; }
+    function camClose() { camStop(); document.getElementById('cam-modal')?.classList.remove('open'); }
+    /** Rend une page de document lisible : niveaux de gris + papier blanc + texte noir (contraste automatique). */
+    function camEnhanceDoc(ctx, w, h) {
+      const img = ctx.getImageData(0, 0, w, h); const d = img.data; const hist = new Uint32Array(256);
+      for (let i = 0; i < d.length; i += 4) { const g = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0; d[i] = g; hist[g]++; }
+      const total = w * h; let acc = 0, lo = 0, hi = 255;
+      for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.02) { lo = v; break; } }
+      acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= total * 0.25) { hi = v; break; } }
+      if (hi - lo < 40) { lo = Math.max(0, hi - 40); }
+      const k = 255 / Math.max(1, hi - lo);
+      for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, Math.min(255, (d[i] - lo) * k)); const o = v > 200 ? 255 : v; d[i] = d[i + 1] = d[i + 2] = o; }
+      ctx.putImageData(img, 0, 0);
+    }
+    /** Image (vidéo ou fichier) → JPEG compressé (max 2000 px), amélioré en document si demandé. */
+    function camToJpeg(source, sw, sh, asDoc) {
+      const scale = Math.min(1, 2000 / Math.max(sw, sh));
+      const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d', { willReadFrequently: asDoc });
+      ctx.drawImage(source, 0, 0, w, h);
+      if (asDoc) camEnhanceDoc(ctx, w, h);
+      return c.toDataURL('image/jpeg', asDoc ? 0.8 : 0.85);
+    }
+    function camAddAttachment(dataUrl, asDoc) {
+      if (state.attachments.length >= LIMITS.MAX_ATTACHMENTS) { showToast(`Maximum ${LIMITS.MAX_ATTACHMENTS} fichiers par message`, 'error'); return false; }
+      cam.shots++;
+      const t = new Date(); const hh = `${String(t.getHours()).padStart(2, '0')}${String(t.getMinutes()).padStart(2, '0')}${String(t.getSeconds()).padStart(2, '0')}`;
+      state.attachments.push({ name: `${asDoc ? 'document' : 'photo'}-${hh}-${cam.shots}.jpg`, mimeType: 'image/jpeg', isImage: true, base64: dataUrl.split(',')[1] || '' });
+      renderAttachmentsBar(); updateSendBtn();
+      return true;
+    }
+    function camRenderShots() {
+      const box = document.getElementById('cam-shots'); if (!box) return;
+      const imgs = state.attachments.filter((a) => a.isImage && /^(photo|document)-/.test(a.name || ''));
+      box.innerHTML = imgs.map((a) => `<img src="data:image/jpeg;base64,${a.base64}" alt="${escapeHtml(a.name)}" style="height:56px;border-radius:8px;border:1px solid #e2e8f0">`).join('');
+      const n = document.getElementById('cam-count'); if (n) n.textContent = imgs.length ? `${imgs.length} prise(s) jointe(s) au message` : '';
+    }
+    async function camStart() {
+      camStop();
+      const v = document.getElementById('cam-video'); const err = document.getElementById('cam-err');
+      try {
+        cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: cam.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+        v.srcObject = cam.stream; await v.play().catch(() => {}); err.textContent = ''; err.hidden = true;
+      } catch (e) {
+        err.hidden = false;
+        err.textContent = /NotAllowed|Permission/i.test(e.name + e.message) ? '📷 Accès à la caméra refusé : autorisez-le dans le navigateur, ou utilisez « Galerie / appareil du téléphone ».' : '📷 Caméra indisponible sur cet appareil : utilisez « Galerie / appareil du téléphone ».';
+      }
+    }
+    function camSetMode(m) {
+      cam.mode = m;
+      document.querySelectorAll('[data-cam-mode]').forEach((b) => b.classList.toggle('pri', b.dataset.camMode === m));
+      document.getElementById('cam-hint').textContent = m === 'doc' ? '📄 Posez le document à plat, bien éclairé, et cadrez toute la page. BOUA le rend lisible (noir sur blanc).' : '📸 Cadrez puis appuyez sur le déclencheur.';
+      document.getElementById('cam-frame').style.display = m === 'doc' ? 'block' : 'none';
+    }
+    function openCamera(mode = 'photo') {
+      let m = document.getElementById('cam-modal');
+      if (!m) {
+        m = document.createElement('div'); m.id = 'cam-modal'; m.className = 'bm-overlay'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+        m.innerHTML = `<div class="bm-box" style="max-width:720px"><div class="es-head"><h2>📷 Appareil photo & scanner</h2><button type="button" class="es-x" data-cam-close aria-label="Fermer">✕</button></div><div class="es-body">
+          <div class="es-acts"><button type="button" data-cam-mode="photo">📸 Photo</button><button type="button" data-cam-mode="doc">📄 Scanner un document</button></div>
+          <div style="position:relative;background:#0f172a;border-radius:12px;overflow:hidden;margin-top:8px"><video id="cam-video" playsinline muted autoplay style="width:100%;max-height:56vh;display:block;object-fit:contain"></video><div id="cam-frame" style="display:none;position:absolute;inset:7% 9%;border:2px dashed rgba(255,255,255,.8);border-radius:8px;pointer-events:none"></div></div>
+          <div id="cam-hint" class="es-info" style="margin-top:6px"></div><div id="cam-err" class="es-note" style="margin-top:6px" hidden></div>
+          <div class="es-acts" style="justify-content:center;margin-top:8px"><button type="button" class="pri" data-cam-shot style="font-size:16px;padding:10px 22px">● Prendre</button><button type="button" data-cam-flip>🔄 Changer de caméra</button><button type="button" data-cam-gallery>🖼️ Galerie / appareil du téléphone</button></div>
+          <div id="cam-shots" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div><div id="cam-count" class="es-info"></div>
+          <div class="es-acts"><button type="button" class="pri" data-cam-close>✅ Terminé</button></div>
+          <input id="cam-file" type="file" accept="image/*" capture="environment" multiple hidden></div></div>`;
+        document.body.appendChild(m);
+        m.addEventListener('click', (e) => {
+          if (e.target === m || e.target.closest('[data-cam-close]')) { camClose(); document.getElementById('prompt-textarea')?.focus(); return; }
+          const md = e.target.closest('[data-cam-mode]'); if (md) { camSetMode(md.dataset.camMode); return; }
+          if (e.target.closest('[data-cam-flip]')) { cam.facing = cam.facing === 'environment' ? 'user' : 'environment'; camStart(); return; }
+          if (e.target.closest('[data-cam-gallery]')) { document.getElementById('cam-file').click(); return; }
+          if (e.target.closest('[data-cam-shot]')) {
+            const v = document.getElementById('cam-video');
+            if (!cam.stream || !v.videoWidth) { showToast('Caméra pas encore prête : patientez une seconde ou utilisez la galerie.', 'error'); return; }
+            const asDoc = cam.mode === 'doc';
+            if (camAddAttachment(camToJpeg(v, v.videoWidth, v.videoHeight, asDoc), asDoc)) {
+              camRenderShots(); v.style.opacity = '.3'; setTimeout(() => { v.style.opacity = '1'; }, 120);
+              showToast(asDoc ? '📄 Page scannée et jointe' : '📸 Photo jointe', 'success');
+            }
+          }
+        });
+        m.querySelector('#cam-file').addEventListener('change', async (e) => {
+          const asDoc = cam.mode === 'doc';
+          for (const f of Array.from(e.target.files || [])) {
+            if (!f.type.startsWith('image/')) continue;
+            try {
+              const url = URL.createObjectURL(f); const img = new Image();
+              await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
+              const okAdd = camAddAttachment(camToJpeg(img, img.naturalWidth, img.naturalHeight, asDoc), asDoc); URL.revokeObjectURL(url);
+              if (!okAdd) break;
+            } catch (err) { showToast(`${f.name} : image illisible`, 'error'); }
+          }
+          e.target.value = ''; camRenderShots();
+        });
+      }
+      m.classList.add('open'); camSetMode(mode); camRenderShots();
+      if (navigator.mediaDevices?.getUserMedia) camStart();
+      else { document.getElementById('cam-err').hidden = false; document.getElementById('cam-err').textContent = '📷 Ce navigateur ne donne pas accès à la caméra en direct : utilisez « Galerie / appareil du téléphone ».'; }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden && cam.stream) camStop(); else if (!document.hidden && document.getElementById('cam-modal')?.classList.contains('open')) camStart(); });
+
     /* ---------------- 📘 Facebook (Pages) + 📸 Instagram : rédaction avec BOUA, publication toujours confirmée ---------------- */
     const isAndroidApp = () => Boolean(window.AndroidBridge || /appassets\.androidplatform\.net/.test(location.host));
     function fbSetupGuide(out, err) {
@@ -9840,6 +9949,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       // Pièces jointes & Dictée vocale
       const fInput = document.getElementById('hidden-file-input');
       document.getElementById('btn-attach-file').addEventListener('click', () => fInput.click());
+      document.getElementById('btn-camera').addEventListener('click', () => openCamera('photo'));
       fInput.addEventListener('change', (e) => processFiles(e.target.files));
 
       document.getElementById('btn-mic-dictation').addEventListener('click', dictateOnce);
