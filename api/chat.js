@@ -885,6 +885,10 @@ async function facebookAction(data, account, action, a, needConfirm) {
     return { ok: true, id: r.id, url: `https://www.facebook.com/${r.id}`, message: `Publié sur la Page Facebook « ${page.name} ».` };
   }
   if (action === 'photo') {
+    // Une publication photo n'a pas d'aperçu de lien : on écrit le lien dans le texte s'il n'y est pas déjà.
+    const photoLink = fbHttpsUrl(a.link, 'Lien');
+    let caption = message;
+    if (photoLink && !caption.includes(photoLink.replace(/\/$/, ''))) caption = `${caption}${caption ? '\n\n' : ''}👉 ${photoLink}`.slice(0, 5000);
     const raw = String(a.imageData || '').replace(/^data:image\/[a-z]+;base64,/i, '');
     const url = raw ? '' : fbHttpsUrl(a.imageUrl, 'Lien de l’image');
     if (!raw && !url) throw new Error('Choisissez une image ou indiquez son lien https.');
@@ -900,7 +904,7 @@ async function facebookAction(data, account, action, a, needConfirm) {
     if (bytes) {
       const fd = new FormData();
       fd.append('source', new Blob([bytes], { type: bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' }), bytes[0] === 0x89 ? 'image.png' : 'image.jpg');
-      if (message) fd.append('caption', message);
+      if (caption) fd.append('caption', caption);
       fd.append('access_token', page.t);
       fd.append('appsecret_proof', await fbProof(page.t));
       const resp = await timedFetch(`https://graph.facebook.com/${fbVer()}/${page.id}/photos`, 45000, { method: 'POST', body: fd });
@@ -908,7 +912,7 @@ async function facebookAction(data, account, action, a, needConfirm) {
       if (!resp.ok || j.error) throw new Error(fbErrorText(j.error || { message: `HTTP ${resp.status}` }));
       r = j;
     } else {
-      r = await FB(`/${page.id}/photos`, page.t, { method: 'POST', body: { url, ...(message ? { caption: message } : {}) } });
+      r = await FB(`/${page.id}/photos`, page.t, { method: 'POST', body: { url, ...(caption ? { caption } : {}) } });
     }
     const pid = r.post_id || r.id;
     return { ok: true, id: pid, url: `https://www.facebook.com/${pid}`, message: `Photo publiée sur la Page Facebook « ${page.name} ».` };
@@ -982,7 +986,7 @@ async function facebookOAuthCallback(req, st) {
     const pages = (canPost.length ? canPost : raw)
       .slice(0, 10)
       .map((p) => ({ id: String(p.id), name: String(p.name || p.id).slice(0, 100), t: p.access_token, ...(p.instagram_business_account?.id ? { ig: { id: String(p.instagram_business_account.id), username: String(p.instagram_business_account.username || '') } } : {}) }));
-    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v43 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
+    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v44 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
     const account = String(me.name || 'Facebook').slice(0, 80);
     const blob = await sealPlugin({ p: 'facebook', t: { pages }, u: st.u, a: account, at: Date.now() });
     const label = `${account} — ${pages.map((p) => p.name).join(', ')}`.slice(0, 160);
@@ -1747,7 +1751,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 43, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 44, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1811,7 +1815,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 43, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 44, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
