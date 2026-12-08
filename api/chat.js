@@ -874,20 +874,12 @@ async function youtubeAction(refresh, account, action, a, needConfirm, origin) {
     if (!(size > 0) || size > 8 * 1024 ** 3) throw new Error('Taille de vidéo invalide (8 Go maximum ici).');
     if (typeof a.forKids !== 'boolean') throw new Error('Indiquez si la vidéo est conçue pour les enfants (obligation YouTube).');
     needConfirm();
+    // Le navigateur ouvre lui-même la session d'envoi (Google exige que la session soit créée depuis
+    // l'origine qui envoie le fichier, sinon le navigateur bloque l'envoi). On lui donne un jeton
+    // d'accès YouTube de courte durée (≈ 1 h) — jamais le jeton durable.
     const token = await googleAccessToken(refresh);
     const meta = { snippet: { title, description: ytText(a.description, 5000), tags: ytTags(a.tags), categoryId: '22' }, status: { privacyStatus: ytPrivacy(a.privacy), selfDeclaredMadeForKids: a.forKids, embeddable: true } };
-    const r = await timedFetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', 20000, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(size), 'X-Upload-Content-Type': type, ...(origin ? { Origin: origin } : {}) },
-      body: JSON.stringify(meta),
-    });
-    const loc = r.headers.get('location');
-    if (!r.ok || !loc) {
-      const j = await r.json().catch(() => ({}));
-      const reason = j.error?.errors?.[0]?.reason || '';
-      throw new Error(reason === 'quotaExceeded' || reason === 'uploadLimitExceeded' ? 'Limite d’envois YouTube atteinte pour aujourd’hui : réessayez demain.' : reason === 'youtubeSignupRequired' ? 'Ce compte Google n’a pas encore de chaîne YouTube.' : `YouTube refuse l’envoi : ${String(j.error?.message || r.status).slice(0, 200)}`);
-    }
-    return { ok: true, uploadUrl: loc, privacy: meta.status.privacyStatus };
+    return { ok: true, accessToken: token, meta, initUrl: 'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', size, type, privacy: meta.status.privacyStatus };
   }
   if (action === 'video') {
     const id = ytId(a.videoId);
@@ -1117,7 +1109,7 @@ async function facebookOAuthCallback(req, st) {
     const pages = (canPost.length ? canPost : raw)
       .slice(0, 10)
       .map((p) => ({ id: String(p.id), name: String(p.name || p.id).slice(0, 100), t: p.access_token, ...(p.instagram_business_account?.id ? { ig: { id: String(p.instagram_business_account.id), username: String(p.instagram_business_account.username || '') } } : {}) }));
-    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v45 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
+    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v46 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
     const account = String(me.name || 'Facebook').slice(0, 80);
     const blob = await sealPlugin({ p: 'facebook', t: { pages }, u: st.u, a: account, at: Date.now() });
     const label = `${account} — ${pages.map((p) => p.name).join(', ')}`.slice(0, 160);
@@ -1884,7 +1876,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 45, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 46, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1948,7 +1940,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 45, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 46, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
