@@ -968,12 +968,15 @@ async function generateAutoText(prompt, web) {
           const cand = j.candidates?.[0] || {};
           const txt = (cand.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('').trim();
           if (!txt) continue;
-          const all = sources.slice();
+          // Sources Google d'abord, puis les résultats de recherche récents (on écarte ceux de plus d'un an).
+          const google = [];
           (cand.groundingMetadata?.groundingChunks || []).forEach((c) => {
             const w = c.web;
-            if (w?.uri && all.length < 15 && !all.some((x) => x.uri === w.uri)) all.push({ title: w.title || w.uri, uri: w.uri, source: w.title || '' });
+            if (w?.uri && google.length < 8 && !google.some((x) => x.uri === w.uri)) google.push({ title: w.title || w.uri, uri: w.uri, source: w.title || '' });
           });
-          return { text: txt, engine: grounded ? 'Gemini + Google' : 'Gemini', sources: all };
+          const minYear = new Date().getUTCFullYear() - 1;
+          const recent = sources.filter((x) => { const y = Number(String(x.date || '').slice(0, 4)); return !y || y >= minYear; });
+          return { text: txt, engine: google.length ? 'Gemini + Google' : 'Gemini', grounded: google.length > 0, sources: [...google, ...recent] };
         }
       }
     } catch (e) {}
@@ -1018,6 +1021,7 @@ async function runAutomation(doc) {
       text = g.text;
       engine = g.engine;
       if (g.sources.length) text += `\n\n**Sources :**\n${g.sources.slice(0, 8).map((s, i) => `${i + 1}. [${s.title}](${s.uri})${s.date ? ` — ${s.date}` : ''}`).join('\n')}`;
+      if (a.web) text += g.grounded ? '\n\n_🔎 Informations vérifiées avec la recherche Google._' : '\n\n_⚠️ La recherche Google n’a pas répondu cette fois : vérifiez les chiffres avant de les utiliser._';
     }
     if (a.email && a.email.blob && a.email.to?.length) {
       const sealed = await openPlugin(a.email.blob);
