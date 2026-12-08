@@ -453,7 +453,7 @@ async function timedFetch(url, ms, init = {}) {
  *   par un autre compte. Clé de chiffrement : BOUA_PLUGIN_SECRET (sinon dérivée des clés serveur).
  * - Toute action qui écrit (publier, déployer, SQL de modification) exige confirm:true.
  * ===================================================================================== */
-const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify', 'gmail', 'facebook'];
+const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify', 'gmail', 'facebook', 'youtube'];
 const bytesToB64 = (bytes) => { let s = ''; const a = new Uint8Array(bytes); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToBytes = (str) => { const t = String(str).replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/'); const s = atob(t + '='.repeat((4 - (t.length % 4)) % 4)); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
 const b64u = { enc: (bytes) => bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: b64ToBytes };
@@ -586,10 +586,11 @@ async function netlifyDeploy(token, a) {
 
 const SQL_READONLY = (q) => /^\s*(select|with|show|explain)\b/i.test(q) && !/\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|comment)\b/i.test(q);
 
-async function runPluginAction(plugin, token, account, action, a) {
+async function runPluginAction(plugin, token, account, action, a, origin = '') {
   const needConfirm = () => { if (a.confirm !== true) { const e = new Error('Confirmation requise.'); e.status = 428; throw e; } };
   if (plugin === 'gmail') return gmailAction(token, account, action, a, needConfirm);
   if (plugin === 'facebook') return facebookAction(token, account, action, a, needConfirm);
+  if (plugin === 'youtube') return youtubeAction(token, account, action, a, needConfirm, origin);
   if (plugin === 'github') {
     if (action === 'repos') {
       const r = await GH(token, '/user/repos?sort=updated&per_page=30');
@@ -685,7 +686,7 @@ async function googleAccessToken(refresh) {
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) {
-    const e = new Error(j.error === 'invalid_grant' ? 'Accès Gmail expiré ou retiré : reconnectez Gmail.' : 'Google refuse la connexion Gmail.');
+    const e = new Error(j.error === 'invalid_grant' ? 'Accès Google expiré ou retiré : reconnectez le plugin (Gmail / YouTube).' : 'Google refuse la connexion.');
     e.status = j.error === 'invalid_grant' ? 401 : 502;
     throw e;
   }
@@ -804,6 +805,136 @@ async function gmailOAuthCallback(req) {
     return back(`boua-oauth=gmail&account=${encodeURIComponent(email)}&blob=${encodeURIComponent(blob)}&uid=${encodeURIComponent(st.u)}`);
   } catch (e) {
     return fail('Connexion Gmail impossible pour le moment.');
+  }
+}
+
+/* =====================================================================================
+ * ▶️ YOUTUBE (même projet Google Cloud que Gmail : GOOGLE_OAUTH_CLIENT_ID / SECRET)
+ * - Chaîne, vidéos et statistiques, commentaires (réponse), modification titre/description.
+ * - Envoi de vidéo en « reprise » (resumable) : le serveur ouvre la session, le navigateur envoie
+ *   le fichier directement à Google (pas de limite Vercel de 4,5 Mo).
+ * - Toute action visible (envoi, réponse, modification) exige confirm:true.
+ * ===================================================================================== */
+const YT_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.force-ssl'];
+const YT_BASE = 'https://www.googleapis.com/youtube/v3';
+const YT = async (refresh, path, o = {}) => apiCall(YT_BASE, await googleAccessToken(refresh), path, o);
+const ytText = (v, n) => String(v || '').replace(/[<>]/g, '').slice(0, n);
+const ytTags = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,;\n]/)).map((t) => String(t).replace(/[<>"]/g, '').trim()).filter(Boolean).slice(0, 30);
+const ytPrivacy = (v) => (['private', 'unlisted', 'public'].includes(v) ? v : 'private');
+const ytId = (v) => { const s = String(v || '').trim(); if (!/^[A-Za-z0-9_-]{6,64}$/.test(s)) throw new Error('Identifiant YouTube invalide.'); return s; };
+
+async function youtubeAction(refresh, account, action, a, needConfirm, origin) {
+  if (action === 'channel' || action === 'videos') {
+    const ch = (await YT(refresh, '/channels?part=snippet,statistics,contentDetails&mine=true')).items?.[0];
+    if (!ch) throw new Error('Aucune chaîne YouTube sur ce compte Google : créez-en une sur youtube.com puis reconnectez.');
+    const channel = { id: ch.id, title: ch.snippet?.title || '', subscribers: Number(ch.statistics?.subscriberCount || 0), views: Number(ch.statistics?.viewCount || 0), videos: Number(ch.statistics?.videoCount || 0), url: `https://www.youtube.com/channel/${ch.id}` };
+    if (action === 'channel') return { ok: true, account, channel };
+    const up = ch.contentDetails?.relatedPlaylists?.uploads;
+    let items = [];
+    if (up) {
+      const pl = await YT(refresh, `/playlistItems?part=contentDetails&maxResults=15&playlistId=${encodeURIComponent(up)}`);
+      const ids = (pl.items || []).map((i) => i.contentDetails?.videoId).filter(Boolean);
+      if (ids.length) {
+        const vs = await YT(refresh, `/videos?part=snippet,statistics,status&id=${ids.join(',')}`);
+        items = (vs.items || []).map((v) => ({ id: v.id, title: v.snippet?.title || '', date: v.snippet?.publishedAt || '', privacy: v.status?.privacyStatus || '', status: v.status?.uploadStatus || '', views: Number(v.statistics?.viewCount || 0), likes: Number(v.statistics?.likeCount || 0), comments: Number(v.statistics?.commentCount || 0), url: `https://youtu.be/${v.id}`, thumb: v.snippet?.thumbnails?.medium?.url || '' }));
+      }
+    }
+    return { ok: true, account, channel, items };
+  }
+  if (action === 'comments') {
+    const vid = ytId(a.videoId);
+    const r = await YT(refresh, `/commentThreads?part=snippet&maxResults=20&order=time&textFormat=plainText&videoId=${vid}`);
+    return { ok: true, items: (r.items || []).map((t) => { const c = t.snippet?.topLevelComment?.snippet || {}; return { id: t.snippet?.topLevelComment?.id, author: c.authorDisplayName || '', text: String(c.textDisplay || '').slice(0, 1000), date: c.publishedAt || '', likes: Number(c.likeCount || 0), replies: Number(t.snippet?.totalReplyCount || 0) }; }) };
+  }
+  if (action === 'reply') {
+    const parentId = ytId(a.commentId);
+    const text = ytText(a.text, 2000).trim();
+    if (!text) throw new Error('Écrivez la réponse.');
+    needConfirm();
+    await YT(refresh, '/comments?part=snippet', { method: 'POST', body: { snippet: { parentId, textOriginal: text } } });
+    return { ok: true, message: 'Réponse publiée sous le commentaire.' };
+  }
+  if (action === 'update') {
+    const id = ytId(a.videoId);
+    const cur = (await YT(refresh, `/videos?part=snippet&id=${id}`)).items?.[0];
+    if (!cur) throw new Error('Vidéo introuvable sur votre chaîne.');
+    const sn = { ...cur.snippet };
+    if (a.title != null) sn.title = ytText(a.title, 100).trim() || sn.title;
+    if (a.description != null) sn.description = ytText(a.description, 5000);
+    if (a.tags != null) sn.tags = ytTags(a.tags);
+    needConfirm();
+    await YT(refresh, '/videos?part=snippet', { method: 'PUT', body: { id, snippet: { title: sn.title, description: sn.description || '', tags: sn.tags || [], categoryId: sn.categoryId || '22', defaultLanguage: sn.defaultLanguage } } });
+    return { ok: true, message: 'Titre et description mis à jour.', url: `https://youtu.be/${id}` };
+  }
+  if (action === 'upload-start') {
+    const title = ytText(a.title, 100).trim();
+    if (!title) throw new Error('Donnez un titre à la vidéo.');
+    const size = Number(a.size || 0);
+    const type = /^video\/[a-z0-9.+-]+$/i.test(String(a.type || '')) ? a.type : 'video/*';
+    if (!(size > 0) || size > 8 * 1024 ** 3) throw new Error('Taille de vidéo invalide (8 Go maximum ici).');
+    if (typeof a.forKids !== 'boolean') throw new Error('Indiquez si la vidéo est conçue pour les enfants (obligation YouTube).');
+    needConfirm();
+    const token = await googleAccessToken(refresh);
+    const meta = { snippet: { title, description: ytText(a.description, 5000), tags: ytTags(a.tags), categoryId: '22' }, status: { privacyStatus: ytPrivacy(a.privacy), selfDeclaredMadeForKids: a.forKids, embeddable: true } };
+    const r = await timedFetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', 20000, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(size), 'X-Upload-Content-Type': type, ...(origin ? { Origin: origin } : {}) },
+      body: JSON.stringify(meta),
+    });
+    const loc = r.headers.get('location');
+    if (!r.ok || !loc) {
+      const j = await r.json().catch(() => ({}));
+      const reason = j.error?.errors?.[0]?.reason || '';
+      throw new Error(reason === 'quotaExceeded' || reason === 'uploadLimitExceeded' ? 'Limite d’envois YouTube atteinte pour aujourd’hui : réessayez demain.' : reason === 'youtubeSignupRequired' ? 'Ce compte Google n’a pas encore de chaîne YouTube.' : `YouTube refuse l’envoi : ${String(j.error?.message || r.status).slice(0, 200)}`);
+    }
+    return { ok: true, uploadUrl: loc, privacy: meta.status.privacyStatus };
+  }
+  if (action === 'video') {
+    const id = ytId(a.videoId);
+    const v = (await YT(refresh, `/videos?part=status,processingDetails,snippet&id=${id}`)).items?.[0];
+    if (!v) throw new Error('Vidéo introuvable.');
+    return { ok: true, id, title: v.snippet?.title || '', privacy: v.status?.privacyStatus || '', upload: v.status?.uploadStatus || '', processing: v.processingDetails?.processingStatus || '', url: `https://youtu.be/${id}`, studio: `https://studio.youtube.com/video/${id}/edit` };
+  }
+  throw new Error('Action YouTube inconnue.');
+}
+
+async function youtubeOAuthStart(req, user) {
+  if (!googleOAuthReady()) return { ok: false, error: 'YouTube utilise la même configuration Google que Gmail : ajoutez GOOGLE_OAUTH_CLIENT_ID et GOOGLE_OAUTH_CLIENT_SECRET dans Vercel.', setup: true };
+  const self = new URL(req.url).origin;
+  const state = await sealPlugin({ p: 'oauth-youtube', u: user.sub, exp: Date.now() + 15 * 60 * 1000 });
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: env('GOOGLE_OAUTH_CLIENT_ID'), redirect_uri: `${self}/api/chat`, response_type: 'code', scope: YT_SCOPES.join(' '),
+    access_type: 'offline', prompt: 'consent select_account', state,
+  });
+  return { ok: true, url, redirectUri: `${self}/api/chat` };
+}
+
+async function youtubeOAuthCallback(req, st) {
+  const u = new URL(req.url);
+  const self = u.origin;
+  const back = (hash) => new Response(null, { status: 302, headers: { Location: `${self}/#${hash}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  const fail = (msg) => back(`boua-oauth-error=${encodeURIComponent(msg)}&plugin=youtube`);
+  if (u.searchParams.get('error')) return fail(u.searchParams.get('error') === 'access_denied' ? 'Connexion YouTube annulée.' : 'Google a refusé la connexion.');
+  if (!st || st.exp < Date.now()) return fail('Lien de connexion expiré : recommencez depuis BOUA.');
+  if (!googleOAuthReady()) return fail('Google n’est pas configuré sur le serveur.');
+  try {
+    const r = await timedFetch('https://oauth2.googleapis.com/token', 15000, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code: u.searchParams.get('code') || '', client_id: env('GOOGLE_OAUTH_CLIENT_ID'), client_secret: env('GOOGLE_OAUTH_CLIENT_SECRET'), redirect_uri: `${self}/api/chat`, grant_type: 'authorization_code' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.refresh_token) return fail(r.ok ? 'Google n’a pas donné d’accès durable : retirez BOUA AI de vos applications Google (myaccount.google.com/permissions) puis reconnectez.' : 'Échange avec Google impossible (l’API YouTube est-elle activée dans Google Cloud ?).');
+    const scopes = String(j.scope || '');
+    if (!scopes.includes('youtube.upload') || !scopes.includes('youtube.force-ssl')) return fail('Toutes les autorisations YouTube n’ont pas été cochées : recommencez et cochez les cases demandées.');
+    const cr = await apiCall(YT_BASE, j.access_token, '/channels?part=snippet&mine=true');
+    const ch = cr.items?.[0];
+    if (!ch) return fail('Ce compte Google n’a pas de chaîne YouTube : créez-la sur youtube.com puis recommencez.');
+    const label = String(ch.snippet?.title || 'Ma chaîne').slice(0, 100);
+    const blob = await sealPlugin({ p: 'youtube', t: j.refresh_token, u: st.u, a: label, at: Date.now() });
+    return back(`boua-oauth=youtube&account=${encodeURIComponent(label)}&blob=${encodeURIComponent(blob)}&uid=${encodeURIComponent(st.u)}`);
+  } catch (e) {
+    return fail(/accessNotConfigured|has not been used|disabled/i.test(e.message) ? 'L’API YouTube Data v3 n’est pas activée dans votre projet Google Cloud.' : 'Connexion YouTube impossible pour le moment.');
   }
 }
 
@@ -986,7 +1117,7 @@ async function facebookOAuthCallback(req, st) {
     const pages = (canPost.length ? canPost : raw)
       .slice(0, 10)
       .map((p) => ({ id: String(p.id), name: String(p.name || p.id).slice(0, 100), t: p.access_token, ...(p.instagram_business_account?.id ? { ig: { id: String(p.instagram_business_account.id), username: String(p.instagram_business_account.username || '') } } : {}) }));
-    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v44 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
+    if (!pages.length) return fail(`Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez. [v45 · liste ${diag.comptes} · accordées ${diag.accordees} · lues ${diag.lues}${diag.err ? ' · ' + diag.err : ''}]`);
     const account = String(me.name || 'Facebook').slice(0, 80);
     const blob = await sealPlugin({ p: 'facebook', t: { pages }, u: st.u, a: account, at: Date.now() });
     const label = `${account} — ${pages.map((p) => p.name).join(', ')}`.slice(0, 160);
@@ -1000,6 +1131,7 @@ async function facebookOAuthCallback(req, st) {
 async function oauthCallback(req) {
   const st = await openPlugin(new URL(req.url).searchParams.get('state') || '');
   if (st && st.p === 'oauth-facebook') return facebookOAuthCallback(req, st);
+  if (st && st.p === 'oauth-youtube') return youtubeOAuthCallback(req, st);
   return gmailOAuthCallback(req);
 }
 
@@ -1332,13 +1464,14 @@ async function handlePluginMode(body, user, isGuest, origin, req) {
   if (!PLUGIN_IDS.includes(plugin)) return json({ ok: false, error: 'Plugin inconnu.' }, 400);
   try {
     if (body.mode === 'plugin-oauth-start') {
-      if (plugin !== 'gmail' && plugin !== 'facebook') return json({ ok: false, error: 'Connexion non disponible pour ce plugin.' }, 400);
-      const r = plugin === 'facebook' ? await facebookOAuthStart(req, user) : await gmailOAuthStart(req, user);
+      if (!['gmail', 'facebook', 'youtube'].includes(plugin)) return json({ ok: false, error: 'Connexion non disponible pour ce plugin.' }, 400);
+      const r = plugin === 'facebook' ? await facebookOAuthStart(req, user) : plugin === 'youtube' ? await youtubeOAuthStart(req, user) : await gmailOAuthStart(req, user);
       return json(r, r.ok ? 200 : 503);
     }
     if (body.mode === 'plugin-connect') {
       if (plugin === 'gmail') return json({ ok: false, error: 'Gmail se connecte avec le bouton « Se connecter avec Google ».' }, 400);
       if (plugin === 'facebook') return json({ ok: false, error: 'Facebook se connecte avec le bouton « Se connecter avec Facebook ».' }, 400);
+      if (plugin === 'youtube') return json({ ok: false, error: 'YouTube se connecte avec le bouton « Se connecter avec Google ».' }, 400);
       const token = String(body.token || '').trim();
       if (token.length < 10 || token.length > 400 || /\s/.test(token)) return json({ ok: false, error: 'Jeton invalide : copiez-le en entier, sans espace.' }, 400);
       const who = await pluginWhoAmI(plugin, token);
@@ -1347,7 +1480,7 @@ async function handlePluginMode(body, user, isGuest, origin, req) {
     }
     const sealed = await openPlugin(body.blob);
     if (!sealed || sealed.p !== plugin || sealed.u !== user.sub) return json({ ok: false, error: 'Connexion du plugin invalide pour ce compte : reconnectez-le.', reconnect: true }, 401);
-    const res = await runPluginAction(plugin, sealed.t, sealed.a, String(body.action || ''), body.args || {});
+    const res = await runPluginAction(plugin, sealed.t, sealed.a, String(body.action || ''), body.args || {}, String(req.headers.get('origin') || '').slice(0, 200));
     return json({ plugin, ...res });
   } catch (e) {
     return json({ ok: false, error: e.message || 'Erreur du plugin.', needConfirm: e.status === 428, reconnect: e.status === 401 }, e.status === 428 ? 428 : e.status === 401 ? 401 : 502);
@@ -1751,7 +1884,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 44, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 45, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1815,7 +1948,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 44, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 45, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
