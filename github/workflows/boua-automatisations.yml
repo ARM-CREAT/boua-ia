@@ -1,0 +1,19 @@
+# BOUA AI — déclenche les automatisations programmées toutes les heures (gratuit).
+# Le secret CRON_SECRET doit être identique dans GitHub (Settings → Secrets → Actions) et dans Vercel.
+name: BOUA automatisations
+
+on:
+  schedule:
+    - cron: '7 * * * *'   # toutes les heures, à la minute 7 (heure UTC)
+  workflow_dispatch:       # bouton « Run workflow » pour tester à la main
+
+jobs:
+  declencher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Lancer les tâches dues
+        run: |
+          curl -fsS --max-time 300 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "https://boua-ia.vercel.app/api/chat?cron=1"
