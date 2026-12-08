@@ -937,8 +937,23 @@ async function facebookOAuthCallback(req, st) {
     const longTok = await tok({ grant_type: 'fb_exchange_token', fb_exchange_token: shortTok });
     const me = await FB('/me', longTok, { body: { fields: 'id,name' } });
     const acc = await FB('/me/accounts', longTok, { body: { fields: `id,name,access_token,tasks${fbWantsInstagram() ? ',instagram_business_account{id,username}' : ''}`, limit: '50' } });
-    const pages = (acc.data || [])
-      .filter((p) => p.access_token && (!Array.isArray(p.tasks) || p.tasks.includes('CREATE_CONTENT')))
+    let raw = (acc.data || []).filter((p) => p.access_token);
+    // Pages rattachées à un portefeuille business : /me/accounts peut répondre vide.
+    // On récupère alors les Pages réellement accordées (granular_scopes) et on les lit une par une.
+    if (!raw.length) {
+      try {
+        const dr = await timedFetch(`https://graph.facebook.com/${fbVer()}/debug_token?` + new URLSearchParams({ input_token: longTok, access_token: `${env('FACEBOOK_APP_ID')}|${env('FACEBOOK_APP_SECRET')}` }), 15000);
+        const dj = await dr.json().catch(() => ({}));
+        const ids = new Set();
+        (dj.data?.granular_scopes || []).forEach((g) => { if (/^pages_/.test(g.scope)) (g.target_ids || []).forEach((id) => ids.add(String(id))); });
+        for (const id of [...ids].slice(0, 10)) {
+          try { raw.push(await FB(`/${id}`, longTok, { body: { fields: `id,name,access_token,tasks${fbWantsInstagram() ? ',instagram_business_account{id,username}' : ''}` } })); } catch (e) {}
+        }
+        raw = raw.filter((p) => p.access_token);
+      } catch (e) {}
+    }
+    const canPost = raw.filter((p) => !Array.isArray(p.tasks) || p.tasks.includes('CREATE_CONTENT'));
+    const pages = (canPost.length ? canPost : raw)
       .slice(0, 10)
       .map((p) => ({ id: String(p.id), name: String(p.name || p.id).slice(0, 100), t: p.access_token, ...(p.instagram_business_account?.id ? { ig: { id: String(p.instagram_business_account.id), username: String(p.instagram_business_account.username || '') } } : {}) }));
     if (!pages.length) return fail('Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez.');
