@@ -453,7 +453,7 @@ async function timedFetch(url, ms, init = {}) {
  *   par un autre compte. Clé de chiffrement : BOUA_PLUGIN_SECRET (sinon dérivée des clés serveur).
  * - Toute action qui écrit (publier, déployer, SQL de modification) exige confirm:true.
  * ===================================================================================== */
-const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify', 'gmail'];
+const PLUGIN_IDS = ['github', 'vercel', 'supabase', 'netlify', 'gmail', 'facebook'];
 const bytesToB64 = (bytes) => { let s = ''; const a = new Uint8Array(bytes); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToBytes = (str) => { const t = String(str).replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/'); const s = atob(t + '='.repeat((4 - (t.length % 4)) % 4)); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
 const b64u = { enc: (bytes) => bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), dec: b64ToBytes };
@@ -589,6 +589,7 @@ const SQL_READONLY = (q) => /^\s*(select|with|show|explain)\b/i.test(q) && !/\b(
 async function runPluginAction(plugin, token, account, action, a) {
   const needConfirm = () => { if (a.confirm !== true) { const e = new Error('Confirmation requise.'); e.status = 428; throw e; } };
   if (plugin === 'gmail') return gmailAction(token, account, action, a, needConfirm);
+  if (plugin === 'facebook') return facebookAction(token, account, action, a, needConfirm);
   if (plugin === 'github') {
     if (action === 'repos') {
       const r = await GH(token, '/user/repos?sort=updated&per_page=30');
@@ -804,6 +805,157 @@ async function gmailOAuthCallback(req) {
   } catch (e) {
     return fail('Connexion Gmail impossible pour le moment.');
   }
+}
+
+/* =====================================================================================
+ * 📘 FACEBOOK (Pages) + 📸 INSTAGRAM (compte professionnel relié à une Page)
+ * - Connexion « Se connecter avec Facebook » (Graph API), jetons de Page durables, scellés comme les autres plugins.
+ * - Publication uniquement sur les Pages (l'API Meta n'autorise pas les profils personnels),
+ *   et toujours après confirmation (confirm:true).
+ * Variables Vercel : FACEBOOK_APP_ID, FACEBOOK_APP_SECRET ; FACEBOOK_INSTAGRAM=1 pour demander aussi Instagram.
+ * ===================================================================================== */
+const fbVer = () => (/^v\d+\.\d+$/.test(env('FACEBOOK_GRAPH_VERSION') || '') ? env('FACEBOOK_GRAPH_VERSION') : 'v26.0');
+const facebookReady = () => Boolean(env('FACEBOOK_APP_ID') && env('FACEBOOK_APP_SECRET'));
+const fbWantsInstagram = () => env('FACEBOOK_INSTAGRAM') === '1';
+const fbScopes = () => ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', ...(fbWantsInstagram() ? ['instagram_basic', 'instagram_content_publish'] : [])];
+async function fbProof(token) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env('FACEBOOK_APP_SECRET')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(token)));
+  return [...sig].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function fbErrorText(err) {
+  const code = err?.code;
+  if (code === 190) return 'La connexion Facebook a expiré ou a été retirée : reconnectez Facebook dans ⚙️ Paramètres → Plugins.';
+  if (code === 10 || code === 200 || code === 3) return 'Facebook refuse cette action : l’autorisation de publier sur cette Page n’a pas été donnée. Reconnectez Facebook et cochez la Page et toutes les autorisations.';
+  if (code === 368) return 'Facebook bloque temporairement les publications de cette Page (règles anti-spam). Réessayez plus tard.';
+  if (code === 9007 || code === 2207027) return 'Instagram prépare encore l’image : réessayez dans une minute.';
+  if (code === 36003 || code === 2207009 || code === 9004) return 'Instagram refuse cette image : utilisez une image JPEG publique (lien https direct), au format carré ou portrait.';
+  return `Facebook : ${String(err?.error_user_msg || err?.message || 'erreur inconnue').slice(0, 300)}`;
+}
+async function FB(path, token, opts = {}) {
+  const url = new URL(`https://graph.facebook.com/${fbVer()}${path}`);
+  const params = { ...(opts.body || {}), access_token: token, appsecret_proof: await fbProof(token) };
+  let r;
+  if ((opts.method || 'GET') === 'GET') {
+    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+    r = await timedFetch(String(url), 15000);
+  } else {
+    r = await timedFetch(String(url), 30000, { method: opts.method, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) {
+    const e = new Error(fbErrorText(j.error || { message: `HTTP ${r.status}` }));
+    e.fbCode = j.error?.code;
+    if (j.error?.code === 190) e.status = 401;
+    throw e;
+  }
+  return j;
+}
+const fbPagePublic = (p) => ({ id: p.id, name: p.name, instagram: p.ig ? `@${p.ig.username || p.ig.id}` : '' });
+function fbPickPage(pages, a) {
+  const want = String(a.page || '').trim().toLowerCase();
+  const norm = (x) => String(x).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+  const page = want ? pages.find((p) => p.id === want || p.name.toLowerCase() === want) || pages.find((p) => norm(want) && norm(p.name).includes(norm(want))) : pages[0];
+  if (!page) throw new Error(want ? `Page « ${a.page} » introuvable parmi vos Pages connectées.` : 'Aucune Page Facebook connectée.');
+  return page;
+}
+const fbHttpsUrl = (v, what) => {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  let u;
+  try { u = new URL(s); } catch (e) { throw new Error(`${what} invalide.`); }
+  if (u.protocol !== 'https:') throw new Error(`${what} : seul un lien https:// est accepté.`);
+  return u.href.slice(0, 2000);
+};
+
+async function facebookAction(data, account, action, a, needConfirm) {
+  const pages = Array.isArray(data?.pages) ? data.pages : [];
+  if (action === 'pages') return { ok: true, account, items: pages.map(fbPagePublic) };
+  const page = fbPickPage(pages, a);
+  if (action === 'posts') {
+    const r = await FB(`/${page.id}/posts`, page.t, { body: { fields: 'id,message,created_time,permalink_url', limit: '10' } });
+    return { ok: true, page: page.name, items: (r.data || []).map((p) => ({ id: p.id, message: String(p.message || '').slice(0, 300), date: p.created_time, url: p.permalink_url || `https://www.facebook.com/${p.id}` })) };
+  }
+  const message = String(a.message || '').trim().slice(0, 5000);
+  if (action === 'post') {
+    const link = fbHttpsUrl(a.link, 'Lien');
+    if (!message && !link) throw new Error('Écrivez le texte de la publication.');
+    needConfirm();
+    const r = await FB(`/${page.id}/feed`, page.t, { method: 'POST', body: { ...(message ? { message } : {}), ...(link ? { link } : {}) } });
+    return { ok: true, id: r.id, url: `https://www.facebook.com/${r.id}`, message: `Publié sur la Page Facebook « ${page.name} ».` };
+  }
+  if (action === 'photo') {
+    const url = fbHttpsUrl(a.imageUrl, 'Lien de l’image');
+    if (!url) throw new Error('Indiquez le lien https de l’image.');
+    needConfirm();
+    const r = await FB(`/${page.id}/photos`, page.t, { method: 'POST', body: { url, ...(message ? { caption: message } : {}) } });
+    const pid = r.post_id || r.id;
+    return { ok: true, id: pid, url: `https://www.facebook.com/${pid}`, message: `Photo publiée sur la Page Facebook « ${page.name} ».` };
+  }
+  if (action === 'ig-post') {
+    if (!page.ig?.id) throw new Error(`Aucun compte Instagram professionnel n’est relié à la Page « ${page.name} ».`);
+    const url = fbHttpsUrl(a.imageUrl, 'Lien de l’image');
+    if (!url) throw new Error('Instagram exige une image : indiquez son lien https.');
+    needConfirm();
+    const c = await FB(`/${page.ig.id}/media`, page.t, { method: 'POST', body: { image_url: url, ...(message ? { caption: message.slice(0, 2200) } : {}) } });
+    let pub = null;
+    for (let i = 0; i < 4 && !pub; i++) {
+      try { pub = await FB(`/${page.ig.id}/media_publish`, page.t, { method: 'POST', body: { creation_id: c.id } }); }
+      catch (e) { if ((e.fbCode === 9007 || e.fbCode === 2207027) && i < 3) await new Promise((res) => setTimeout(res, 2500)); else throw e; }
+    }
+    let link = '';
+    try { link = (await FB(`/${pub.id}`, page.t, { body: { fields: 'permalink' } })).permalink || ''; } catch (e) {}
+    return { ok: true, id: pub.id, url: link, message: `Publié sur Instagram @${page.ig.username || ''}.` };
+  }
+  throw new Error('Action Facebook inconnue.');
+}
+
+async function facebookOAuthStart(req, user) {
+  if (!facebookReady()) return { ok: false, error: 'Facebook n’est pas encore configuré sur le serveur : ajoutez FACEBOOK_APP_ID et FACEBOOK_APP_SECRET dans Vercel (voir le guide dans Paramètres).', setup: true };
+  const self = new URL(req.url).origin;
+  const state = await sealPlugin({ p: 'oauth-facebook', u: user.sub, exp: Date.now() + 15 * 60 * 1000 });
+  const url = `https://www.facebook.com/${fbVer()}/dialog/oauth?` + new URLSearchParams({ client_id: env('FACEBOOK_APP_ID'), redirect_uri: `${self}/api/chat`, response_type: 'code', scope: fbScopes().join(','), auth_type: 'rerequest', state });
+  return { ok: true, url, redirectUri: `${self}/api/chat` };
+}
+
+async function facebookOAuthCallback(req, st) {
+  const u = new URL(req.url);
+  const self = u.origin;
+  const back = (hash) => new Response(null, { status: 302, headers: { Location: `${self}/#${hash}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  const fail = (msg) => back(`boua-oauth-error=${encodeURIComponent(msg)}&plugin=facebook`);
+  if (u.searchParams.get('error')) return fail(u.searchParams.get('error_reason') === 'user_denied' || u.searchParams.get('error') === 'access_denied' ? 'Connexion Facebook annulée.' : 'Facebook a refusé la connexion.');
+  if (!st || st.exp < Date.now()) return fail('Lien de connexion expiré : recommencez depuis BOUA.');
+  if (!facebookReady()) return fail('Facebook n’est pas configuré sur le serveur.');
+  const tok = async (params) => {
+    const r = await timedFetch(`https://graph.facebook.com/${fbVer()}/oauth/access_token?` + new URLSearchParams({ client_id: env('FACEBOOK_APP_ID'), client_secret: env('FACEBOOK_APP_SECRET'), ...params }), 15000);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.access_token) throw new Error(fbErrorText(j.error || {}));
+    return j.access_token;
+  };
+  try {
+    const shortTok = await tok({ redirect_uri: `${self}/api/chat`, code: u.searchParams.get('code') || '' });
+    const longTok = await tok({ grant_type: 'fb_exchange_token', fb_exchange_token: shortTok });
+    const me = await FB('/me', longTok, { body: { fields: 'id,name' } });
+    const acc = await FB('/me/accounts', longTok, { body: { fields: `id,name,access_token,tasks${fbWantsInstagram() ? ',instagram_business_account{id,username}' : ''}`, limit: '50' } });
+    const pages = (acc.data || [])
+      .filter((p) => p.access_token && (!Array.isArray(p.tasks) || p.tasks.includes('CREATE_CONTENT')))
+      .slice(0, 10)
+      .map((p) => ({ id: String(p.id), name: String(p.name || p.id).slice(0, 100), t: p.access_token, ...(p.instagram_business_account?.id ? { ig: { id: String(p.instagram_business_account.id), username: String(p.instagram_business_account.username || '') } } : {}) }));
+    if (!pages.length) return fail('Aucune Page Facebook trouvée : pendant la connexion, cochez votre Page (ex. A.R.M-BOUA) et toutes les autorisations, puis recommencez.');
+    const account = String(me.name || 'Facebook').slice(0, 80);
+    const blob = await sealPlugin({ p: 'facebook', t: { pages }, u: st.u, a: account, at: Date.now() });
+    const label = `${account} — ${pages.map((p) => p.name).join(', ')}`.slice(0, 160);
+    return back(`boua-oauth=facebook&account=${encodeURIComponent(label)}&blob=${encodeURIComponent(blob)}&uid=${encodeURIComponent(st.u)}`);
+  } catch (e) {
+    return fail(e.message && /Facebook/.test(e.message) ? e.message : 'Connexion Facebook impossible pour le moment.');
+  }
+}
+
+/** Les retours Google (Gmail) et Facebook arrivent sur la même adresse : on les distingue par l'« état » scellé. */
+async function oauthCallback(req) {
+  const st = await openPlugin(new URL(req.url).searchParams.get('state') || '');
+  if (st && st.p === 'oauth-facebook') return facebookOAuthCallback(req, st);
+  return gmailOAuthCallback(req);
 }
 
 /* =====================================================================================
@@ -1135,12 +1287,13 @@ async function handlePluginMode(body, user, isGuest, origin, req) {
   if (!PLUGIN_IDS.includes(plugin)) return json({ ok: false, error: 'Plugin inconnu.' }, 400);
   try {
     if (body.mode === 'plugin-oauth-start') {
-      if (plugin !== 'gmail') return json({ ok: false, error: 'Connexion non disponible pour ce plugin.' }, 400);
-      const r = await gmailOAuthStart(req, user);
+      if (plugin !== 'gmail' && plugin !== 'facebook') return json({ ok: false, error: 'Connexion non disponible pour ce plugin.' }, 400);
+      const r = plugin === 'facebook' ? await facebookOAuthStart(req, user) : await gmailOAuthStart(req, user);
       return json(r, r.ok ? 200 : 503);
     }
     if (body.mode === 'plugin-connect') {
       if (plugin === 'gmail') return json({ ok: false, error: 'Gmail se connecte avec le bouton « Se connecter avec Google ».' }, 400);
+      if (plugin === 'facebook') return json({ ok: false, error: 'Facebook se connecte avec le bouton « Se connecter avec Facebook ».' }, 400);
       const token = String(body.token || '').trim();
       if (token.length < 10 || token.length > 400 || /\s/.test(token)) return json({ ok: false, error: 'Jeton invalide : copiez-le en entier, sans espace.' }, 400);
       const who = await pluginWhoAmI(plugin, token);
@@ -1533,7 +1686,7 @@ export default async function handler(req) {
   if (req.method === 'GET') {
     // Retour de la connexion Google (Gmail)
     const gu = new URL(req.url);
-    if (gu.searchParams.has('state') && (gu.searchParams.has('code') || gu.searchParams.has('error'))) return gmailOAuthCallback(req);
+    if (gu.searchParams.has('state') && (gu.searchParams.has('code') || gu.searchParams.has('error'))) return oauthCallback(req);
     // ⚙️ Automatisations : déclenchement programmé (GitHub Actions / Vercel Cron)
     if (gu.searchParams.has('cron')) {
       const secret = env('CRON_SECRET');
@@ -1553,7 +1706,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 39, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 40, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1617,7 +1770,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 39, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 40, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
