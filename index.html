@@ -129,8 +129,7 @@
     #welcome-engines,             /* Bandeau des moteurs de l'accueil */
     #btn-open-account,            /* Compte & synchronisation (e-mail affiché) — la connexion reste active en arrière-plan */
     #btn-sidebar-settings,        /* Multi-Moteurs IA & Clés */
-    #btn-header-engine,           /* Bouton « ⚡ BOUA Cloud » de l'en-tête */
-    .msg-engine-badge             /* Étiquette « BOUA Cloud · Gemini » sur les réponses */
+    #btn-header-engine            /* Bouton « ⚡ BOUA Cloud » de l'en-tête (remplacé par le sélecteur rapide) */
     { display: none !important; }
 
     /* Animation points de chargement */
@@ -621,6 +620,15 @@
                     <span data-i18n="webSearchToggle" class="hidden sm:inline whitespace-nowrap">Recherche Web</span>
                     <span id="web-search-state" class="text-[10px] font-mono">OFF</span>
                   </button>
+
+                  <!-- Choix rapide du moteur IA (Gemini, Claude, ChatGPT, DeepSeek) -->
+                  <select id="quick-engine" aria-label="Moteur IA" title="Choisir l’IA qui répond" class="shrink-0 bg-zinc-950 border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-200 focus:outline-none max-w-[140px]">
+                    <option value="auto">🔀 IA : Auto</option>
+                    <option value="gemini">✨ Gemini</option>
+                    <option value="claude">🧠 Claude</option>
+                    <option value="openai">🤖 ChatGPT</option>
+                    <option value="deepseek">🐋 DeepSeek</option>
+                  </select>
 
                   <!-- Agent expert actif -->
                   <select id="agent-selector" aria-label="Agent expert" class="shrink-0 bg-zinc-950 border border-cyan-500/30 rounded-lg px-2 py-1 text-[11px] text-cyan-200 focus:outline-none max-w-[150px] truncate"></select>
@@ -6392,7 +6400,11 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
 
       throw lastError || new Error('Aucun moteur IA n’a pu répondre.');
     }
+    const CLOUD_ENGINE_NAME = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT', deepseek: 'DeepSeek' };
+    const CLOUD_ENGINE_ICON = { Gemini: '✨', Claude: '🧠', ChatGPT: '🤖', DeepSeek: '🐋', 'Image gratuite': '🖼️' };
     function updateEngineBadgesUI() {
+      const qe = document.getElementById('quick-engine');
+      if (qe) qe.value = state.provider === 'boua' ? (state.cloudEngine || 'auto') : 'auto';
       const effective = buildExecutionChain()[0] || 'boua';
       const meta = ENGINE_META[effective] || ENGINE_META.boua;
       const sideBadge = document.getElementById('sidebar-active-engine-badge');
@@ -7529,6 +7541,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           if (m.isError) o.isError = true;
           if (m.webChecked) o.webChecked = true;
           if (m.cloudEngine) o.cloudEngine = String(m.cloudEngine).slice(0, 20);
+          if (m.cloudWanted) o.cloudWanted = String(m.cloudWanted).slice(0, 20);
           if (m.timeSensitive) o.timeSensitive = true;
           if (m.generatedImage) o.hadImage = true; // l'image reste sur l'appareil (trop lourde pour le cloud)
           if (Array.isArray(m.sources) && m.sources.length) o.sources = m.sources.slice(0, 12).map((s) => ({ uri: String(s.uri).slice(0, 2000), title: String(s.title).slice(0, 300) }));
@@ -7564,6 +7577,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           if (m.isError) msg.isError = true;
           if (m.webChecked) msg.webChecked = true;
           if (m.cloudEngine) msg.cloudEngine = str(m.cloudEngine, 20);
+          if (m.cloudWanted) msg.cloudWanted = str(m.cloudWanted, 20);
           if (m.timeSensitive) msg.timeSensitive = true;
           if (Array.isArray(m.sources)) msg.sources = m.sources.filter((s) => /^https?:\/\//i.test(s?.uri || '')).map((s) => ({ uri: str(s.uri, 2000), title: str(s.title, 300) }));
           if (Array.isArray(m.kbSources)) msg.kbSources = m.kbSources.map((x) => str(x, 120));
@@ -8383,7 +8397,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
                     <span class="text-xs font-bold text-emerald-400 shrink-0">BOUA AI</span>
                     ${
                       m.engineUsed && ENGINE_META[m.engineUsed]
-                        ? `<span class="msg-engine-badge text-[10px] font-mono px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-amber-300 truncate">${ENGINE_META[m.engineUsed].icon} ${ENGINE_META[m.engineUsed].short}${m.cloudEngine ? ' · ' + escapeHtml(m.cloudEngine) : ''}${
+                        ? `<span class="msg-engine-badge text-[10px] font-mono px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-amber-300 truncate" title="IA qui a répondu">${m.engineUsed === 'boua' && m.cloudEngine ? `${CLOUD_ENGINE_ICON[m.cloudEngine] || '⚡'} ${escapeHtml(m.cloudEngine)}${m.cloudWanted && m.cloudWanted !== m.cloudEngine ? ` <span title="L’IA choisie n’a pas pu répondre">(au lieu de ${escapeHtml(m.cloudWanted)})</span>` : ''}` : `${ENGINE_META[m.engineUsed].icon} ${ENGINE_META[m.engineUsed].short}`}${
                             m.fallbackFrom && ENGINE_META[m.fallbackFrom]
                               ? ` (↻ ${ENGINE_META[m.fallbackFrom].short})`
                               : ''
@@ -8991,6 +9005,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         msg.webChecked = Boolean(result.webChecked);
         if (result.incomplete) msg.incomplete = true;
         if (result.cloudEngine) msg.cloudEngine = result.cloudEngine;
+        if (result.engineUsed === 'boua' && state.cloudEngine && state.cloudEngine !== 'auto') msg.cloudWanted = CLOUD_ENGINE_NAME[state.cloudEngine];
         msg.timeSensitive = Boolean(state.turnContext?.mustSearch);
         if (state.turnContext?.knowledgeSources?.length) msg.kbSources = state.turnContext.knowledgeSources;
         delete msg.streaming;
@@ -10049,6 +10064,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         state.customInstructions = document.getElementById('settings-custom-instructions').value.trim().slice(0, 4000);
         state.sessionKeys = document.getElementById('settings-session-keys').checked;
         state.cloudEngine = document.getElementById('settings-cloud-engine').value || 'auto';
+        try { localStorage.setItem('boua-cloud-engine', state.cloudEngine); } catch (e) {}
       };
 
       document.getElementById('btn-test-provider').addEventListener('click', async () => {
@@ -10161,6 +10177,21 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       });
 
       // Recherche Web toggle
+      (() => {
+        const qe = document.getElementById('quick-engine');
+        try { const saved = localStorage.getItem('boua-cloud-engine'); if (['auto', 'gemini', 'claude', 'openai', 'deepseek'].includes(saved)) state.cloudEngine = saved; } catch (e) {}
+        if (qe) {
+          qe.value = state.cloudEngine || 'auto';
+          qe.addEventListener('change', () => {
+            state.cloudEngine = qe.value;
+            try { localStorage.setItem('boua-cloud-engine', qe.value); } catch (e) {}
+            const se = document.getElementById('settings-cloud-engine'); if (se) se.value = qe.value;
+            if (state.provider !== 'boua') { state.provider = 'boua'; const sp = document.getElementById('settings-provider'); if (sp) sp.value = 'boua'; }
+            updateEngineBadgesUI();
+            showToast(qe.value === 'auto' ? '🔀 Choix automatique : Gemini, puis les autres IA en secours' : `${qe.options[qe.selectedIndex].text} répondra à vos prochains messages`, 'success');
+          });
+        }
+      })();
       document.getElementById('btn-toggle-web-search').addEventListener('click', () => {
         state.webSearchEnabled = !state.webSearchEnabled;
         renderModesBar();
