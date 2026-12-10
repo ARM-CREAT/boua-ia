@@ -624,10 +624,24 @@
                   <!-- Choix rapide du moteur IA (Gemini, Claude, ChatGPT, DeepSeek) -->
                   <select id="quick-engine" aria-label="Moteur IA" title="Choisir l’IA qui répond" class="shrink-0 bg-zinc-950 border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-200 focus:outline-none max-w-[140px]">
                     <option value="auto">🔀 IA : Auto</option>
-                    <option value="gemini">✨ Gemini</option>
-                    <option value="claude">🧠 Claude</option>
-                    <option value="openai">🤖 ChatGPT</option>
-                    <option value="deepseek">🐋 DeepSeek</option>
+                    <optgroup label="Gemini (Google)">
+                      <option value="gemini-pro">✨ Gemini Pro</option>
+                      <option value="gemini">✨ Gemini Flash</option>
+                    </optgroup>
+                    <optgroup label="Claude (Anthropic)">
+                      <option value="opus">💎 Claude Opus</option>
+                      <option value="claude">🧠 Claude Sonnet</option>
+                      <option value="haiku">⚡ Claude Haiku</option>
+                    </optgroup>
+                    <optgroup label="ChatGPT (OpenAI)">
+                      <option value="openai-pro">🤖 ChatGPT Pro</option>
+                      <option value="openai">🤖 ChatGPT</option>
+                      <option value="openai-mini">🤖 ChatGPT mini</option>
+                    </optgroup>
+                    <optgroup label="DeepSeek">
+                      <option value="deepseek">🐋 DeepSeek Pro</option>
+                      <option value="deepseek-flash">🐋 DeepSeek Flash</option>
+                    </optgroup>
                   </select>
 
                   <!-- Agent expert actif -->
@@ -941,10 +955,16 @@
             <label for="settings-cloud-engine" class="block font-semibold text-emerald-300 mb-1.5">Moteur utilisé par BOUA Cloud (clés du serveur)</label>
             <select id="settings-cloud-engine" class="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500">
               <option value="auto">🔀 Automatique — Gemini (gratuit), puis Claude, ChatGPT, DeepSeek en secours</option>
-              <option value="gemini">✨ Gemini en priorité</option>
-              <option value="claude">🧠 Claude en priorité</option>
+              <option value="gemini-pro">✨ Gemini Pro — le plus puissant de Google</option>
+              <option value="gemini">✨ Gemini Flash en priorité</option>
+              <option value="opus">💎 Claude Opus — le plus puissant (plus cher)</option>
+              <option value="claude">🧠 Claude Sonnet en priorité</option>
+              <option value="haiku">⚡ Claude Haiku — rapide et économique</option>
+              <option value="openai-pro">🤖 ChatGPT Pro — le plus puissant (très cher)</option>
               <option value="openai">🤖 ChatGPT en priorité</option>
-              <option value="deepseek">🐋 DeepSeek en priorité</option>
+              <option value="openai-mini">🤖 ChatGPT mini — rapide et économique</option>
+              <option value="deepseek">🐋 DeepSeek Pro en priorité</option>
+              <option value="deepseek-flash">🐋 DeepSeek Flash — rapide et économique</option>
             </select>
             <p id="cloud-engines-status" class="text-[10px] text-zinc-500 mt-1"></p>
           </div>
@@ -2268,6 +2288,7 @@
       PROJECT: 'boua_ai_project_v2',
     };
 
+    const CLOUD_ENGINE_IDS = ['auto', 'gemini', 'gemini-pro', 'claude', 'opus', 'haiku', 'openai', 'openai-pro', 'openai-mini', 'deepseek', 'deepseek-flash'];
     const state = {
       lang: 'fr',
       tier: 'complete',
@@ -2439,7 +2460,7 @@
         if (settings.ollamaUrl) state.ollamaUrl = settings.ollamaUrl;
 
         // SÉCURITÉ : clés en session uniquement, ou chiffrées dans le coffre-fort
-        if (['auto', 'gemini', 'claude', 'openai', 'deepseek'].includes(settings.cloudEngine)) state.cloudEngine = settings.cloudEngine;
+        if (CLOUD_ENGINE_IDS.includes(settings.cloudEngine)) state.cloudEngine = settings.cloudEngine;
         state.sessionKeys = Boolean(settings.sessionKeys);
         if (state.sessionKeys) {
           try {
@@ -4306,6 +4327,13 @@ contenu complet du document
     }
 
     /** Contenu au format Gemini (texte + images) — partagé par Gemini direct et BOUA Cloud */
+    /** 📄 PDF d'origine envoyés à Claude (il lit aussi les tableaux, images et pages scannées) */
+    function pdfsForClaude(chatMessages, engine) {
+      if (!engine || engine === 'auto' || /^deepseek/.test(engine)) return undefined; // DeepSeek ne lit pas les PDF : il reçoit le texte
+      const last = [...chatMessages].reverse().find((m) => m.role === 'user');
+      const list = (last?.attachments || []).filter((a) => a.pdfB64).map((a) => ({ name: a.name, data: a.pdfB64 }));
+      return list.length ? list : undefined;
+    }
     function toGeminiContents(chatMessages) {
       return chatMessages.map((m) => {
         const parts = [{ text: m.content || ' ' }];
@@ -6281,6 +6309,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           task: state.mode === 'builder' ? 'code' : 'chat',
           engine: opts.engine || state.cloudEngine || 'auto',
           engineOnly: Boolean(opts.engineOnly),
+          pdfs: pdfsForClaude(chatMessages, opts.engine || state.cloudEngine),
           temperature: state.mode === 'builder' || state.mode === 'maths' ? 0.2 : 0.5,
         },
         signal
@@ -6304,6 +6333,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         }
         if (json?.boua?.progress) {
           // Avancement de la recherche approfondie, affiché jusqu'à l'arrivée du texte
+          if (!text && onDelta && json.boua.raw) { onDelta(`> ${json.boua.progress}`); return; }
           if (!text && onDelta) onDelta(/^Consultation des données/.test(json.boua.progress) ? `> ⚡ ${json.boua.progress}` : `> 🔎 **Recherche approfondie** — ${json.boua.progress}`);
           return;
         }
@@ -6400,8 +6430,8 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
 
       throw lastError || new Error('Aucun moteur IA n’a pu répondre.');
     }
-    const CLOUD_ENGINE_NAME = { gemini: 'Gemini', claude: 'Claude', openai: 'ChatGPT', deepseek: 'DeepSeek' };
-    const CLOUD_ENGINE_ICON = { Gemini: '✨', Claude: '🧠', ChatGPT: '🤖', DeepSeek: '🐋', 'Image gratuite': '🖼️' };
+    const CLOUD_ENGINE_NAME = { gemini: 'Gemini', 'gemini-pro': 'Gemini Pro', claude: 'Claude', opus: 'Claude Opus', haiku: 'Claude Haiku', openai: 'ChatGPT', 'openai-pro': 'ChatGPT Pro', 'openai-mini': 'ChatGPT mini', deepseek: 'DeepSeek Pro', 'deepseek-flash': 'DeepSeek Flash' };
+    const CLOUD_ENGINE_ICON = { Gemini: '✨', Claude: '🧠', 'Claude Opus': '💎', 'Claude Haiku': '⚡', 'Gemini Pro': '✨', 'ChatGPT Pro': '🤖', 'ChatGPT mini': '🤖', 'DeepSeek Pro': '🐋', 'DeepSeek Flash': '🐋', ChatGPT: '🤖', DeepSeek: '🐋', 'Image gratuite': '🖼️' };
     function updateEngineBadgesUI() {
       const qe = document.getElementById('quick-engine');
       if (qe) qe.value = state.provider === 'boua' ? (state.cloudEngine || 'auto') : 'auto';
@@ -6658,6 +6688,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       MAX_PROMPT_CHARS: 60000,
       MAX_IMAGE_BYTES: 10 * 1024 * 1024,
       MAX_FILE_BYTES: 25 * 1024 * 1024,
+      CLAUDE_PDF_BYTES: 2.5 * 1024 * 1024,
       MAX_TEXT_CHARS: 150000,
       MAX_MEMORY_FACTS: 200,
       MAX_KB_DOCS: 60,
@@ -8775,9 +8806,15 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
             if (isPdf(file)) showToast(`Lecture du PDF ${file.name}...`, 'info');
             const isData = DATA_FILE_RE.test(file.name);
             if (isData) showToast(`📊 Analyse des données de ${file.name}…`, 'info');
-            const text = isData ? await analyzeSpreadsheet(file) : await readFileAsText(file);
+            const text = isData ? await analyzeSpreadsheet(file) : await readFileAsText(file).catch((e) => (isPdf(file) && file.size <= LIMITS.CLAUDE_PDF_BYTES ? '' : Promise.reject(e)));
+            // Copie du PDF d'origine (≤ 2,5 Mo) pour que Claude le lise directement
+            let pdfB64 = '';
+            if (isPdf(file) && file.size <= LIMITS.CLAUDE_PDF_BYTES) {
+              const du = await new Promise((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result || '')); fr.onerror = () => resolve(''); fr.readAsDataURL(file); });
+              pdfB64 = du.split(',')[1] || '';
+            }
             const trimmed = text.length > LIMITS.MAX_TEXT_CHARS ? text.slice(0, LIMITS.MAX_TEXT_CHARS) + '\n[…document tronqué — ajoutez-le à la base de connaissances 📚 pour l’exploiter en entier…]' : text;
-            state.attachments.push({ name: file.name, mimeType: file.type || 'text/plain', isImage: false, textContent: trimmed });
+            state.attachments.push({ name: file.name, mimeType: file.type || 'text/plain', isImage: false, textContent: trimmed || `[PDF ${file.name} : texte non extractible — lu directement par Claude]`, ...(pdfB64 ? { pdfB64 } : {}) });
           }
           renderAttachmentsBar();
           updateSendBtn();
@@ -10179,7 +10216,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       // Recherche Web toggle
       (() => {
         const qe = document.getElementById('quick-engine');
-        try { const saved = localStorage.getItem('boua-cloud-engine'); if (['auto', 'gemini', 'claude', 'openai', 'deepseek'].includes(saved)) state.cloudEngine = saved; } catch (e) {}
+        try { const saved = localStorage.getItem('boua-cloud-engine'); if (CLOUD_ENGINE_IDS.includes(saved)) state.cloudEngine = saved; } catch (e) {}
         if (qe) {
           qe.value = state.cloudEngine || 'auto';
           qe.addEventListener('change', () => {
@@ -10188,7 +10225,9 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
             const se = document.getElementById('settings-cloud-engine'); if (se) se.value = qe.value;
             if (state.provider !== 'boua') { state.provider = 'boua'; const sp = document.getElementById('settings-provider'); if (sp) sp.value = 'boua'; }
             updateEngineBadgesUI();
-            showToast(qe.value === 'auto' ? '🔀 Choix automatique : Gemini, puis les autres IA en secours' : `${qe.options[qe.selectedIndex].text} répondra à vos prochains messages`, 'success');
+            const ALL4 = 'réflexion, recherche web, calculs, lecture des PDF';
+            const FEATS = { gemini: 'réflexion, recherche Google, calculs, lecture des PDF', 'gemini-pro': 'réflexion, recherche Google, calculs, lecture des PDF', claude: ALL4, opus: ALL4, haiku: 'recherche web, calculs, lecture des PDF', openai: ALL4, 'openai-pro': ALL4, 'openai-mini': ALL4, deepseek: 'réflexion approfondie', 'deepseek-flash': 'réponses rapides' };
+            showToast(qe.value === 'auto' ? '🔀 Choix automatique : Gemini, puis les autres IA en secours' : `${qe.options[qe.selectedIndex].text} répondra avec toutes ses fonctions : ${FEATS[qe.value] || ''}`, 'success');
           });
         }
       })();
