@@ -188,7 +188,10 @@ export function pickModels(models) {
     .map((m) => m.name.replace(/^models\//, ''))
     .sort((a, b) => (parseFloat((b.match(/veo-(\d+(?:\.\d+)?)/) || [])[1]) || 0) - (parseFloat((a.match(/veo-(\d+(?:\.\d+)?)/) || [])[1]) || 0));
   const imageList = [...images.filter((n) => !/preview/.test(n)).sort(byVersion), ...images.filter((n) => /preview/.test(n)).sort(byVersion)];
-  return { text: [...new Set(text)], image: imageList, video };
+  // Gemini Pro (le plus puissant) : versions stables d'abord, puis « latest », puis les préversions
+  const proAll = gen.filter((n) => /^gemini-[\d.]+-pro/.test(n) && notSpecial(n) && versionOf(n) >= 3);
+  const pro = [...proAll.filter((n) => !/preview/.test(n)).sort(byVersion), ...gen.filter((n) => n === 'gemini-pro-latest'), ...proAll.filter((n) => /preview/.test(n)).sort(byVersion)];
+  return { text: [...new Set(text)], image: imageList, video, pro: [...new Set(pro)] };
 }
 
 async function resolveModels(apiKey, force = false) {
@@ -202,7 +205,8 @@ async function resolveModels(apiKey, force = false) {
   const forcedImage = env('GEMINI_IMAGE_MODEL');
   const text = [...new Set([forcedText, ...picked.text, 'gemini-flash-latest', 'gemini-flash-lite-latest'].filter(Boolean))];
   const image = [...new Set([forcedImage, ...picked.image].filter(Boolean))];
-  modelCache = { text, image, video: picked.video || [], exp: Date.now() + 6 * 3600 * 1000 };
+  const pro = [...new Set([env('GEMINI_PRO_MODEL'), ...(picked.pro || [])].filter(Boolean))];
+  modelCache = { text, image, video: picked.video || [], pro, exp: Date.now() + 6 * 3600 * 1000 };
   return modelCache;
 }
 
@@ -225,10 +229,30 @@ export function engineKeys() {
 }
 const ENGINE_LABELS = { gemini: 'Gemini', openai: 'ChatGPT', claude: 'Claude', deepseek: 'DeepSeek', free: 'Image gratuite' };
 
+/** Nom affiché sous la réponse, selon le modèle réellement utilisé */
+export function engineLabelFor(engine, model = '') {
+  const m = String(model || '').toLowerCase();
+  if (engine === 'gemini') return /-pro/.test(m) ? 'Gemini Pro' : 'Gemini';
+  if (engine === 'claude') return /opus/.test(m) ? 'Claude Opus' : /haiku/.test(m) ? 'Claude Haiku' : 'Claude';
+  if (engine === 'openai') return /-pro$/.test(m) ? 'ChatGPT Pro' : /mini/.test(m) ? 'ChatGPT mini' : 'ChatGPT';
+  if (engine === 'deepseek') return /pro/.test(m) ? 'DeepSeek Pro' : /flash/.test(m) ? 'DeepSeek Flash' : 'DeepSeek';
+  return ENGINE_LABELS[engine] || engine;
+}
 const otherModelCache = {}; // moteur -> { model, exp }
-export function pickOpenAIModel(ids) {
+export function pickOpenAIModel(ids, kind = 'mini') {
   const re = /^gpt-(\d+(?:\.\d+)?)(-mini)?$/;
   const list = ids.map((id) => ({ id, m: id.match(re) })).filter((x) => x.m);
+  if (kind === 'pro') {
+    // ChatGPT Pro : la version « pro » la plus récente (le plus puissant, le plus cher)
+    const pros = ids.map((id) => ({ id, m: id.match(/^gpt-(\d+(?:\.\d+)?)-pro$/) })).filter((x) => x.m).sort((a, b) => parseFloat(b.m[1]) - parseFloat(a.m[1]));
+    if (pros[0]) return pros[0].id;
+    kind = 'full';
+  }
+  if (kind === 'full') {
+    // ChatGPT choisi par l'utilisateur : la version standard la plus récente (pas « mini »)
+    const std = list.filter((x) => !x.m[2]).sort((a, b) => parseFloat(b.m[1]) - parseFloat(a.m[1]));
+    if (std[0]) return std[0].id;
+  }
   // Récent + économique : la version « mini » la plus récente, sinon la version standard la plus récente
   list.sort((a, b) => parseFloat(b.m[1]) - parseFloat(a.m[1]) || (b.m[2] ? 1 : 0) - (a.m[2] ? 1 : 0));
   return list[0]?.id || 'gpt-4o-mini';
@@ -238,26 +262,40 @@ export function pickClaudeModel(models, kind = 'sonnet') {
   // 'sonnet' : sites, applications, code (qualité) · 'haiku' : discussion en secours (rapide, moins cher)
   const ids = models.map((m) => m.id || '');
   const sonnet = ids.find((id) => /sonnet/.test(id));
+  // 'opus' : le modèle Opus le plus récent du compte (Opus 5.5 ou toute version supérieure dès sa sortie)
+  if (kind === 'opus') return ids.find((id) => /opus/.test(id)) || sonnet || ids[0] || 'claude-opus-5-5';
   if (kind === 'haiku') return ids.find((id) => /haiku/.test(id)) || sonnet || ids[0] || 'claude-haiku-4-5';
   return sonnet || ids[0] || 'claude-sonnet-4-5';
+}
+/** DeepSeek : « pro » (le plus puissant) quand il est choisi, sinon « flash » (rapide, économique) */
+export function pickDeepSeekModel(ids, kind = 'flash') {
+  const want = kind === 'pro' ? /pro/ : /flash/;
+  const cands = ids.filter((id) => /^deepseek/.test(id) && want.test(id) && !/chat|reasoner|coder/.test(id));
+  cands.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  return cands[0] || ids.find((id) => /^deepseek-v\d/.test(id)) || (kind === 'pro' ? 'deepseek-v4-pro' : 'deepseek-v4-flash');
 }
 // Demande de création de site / application / code (en plus du mode « Créateur Web & Android »)
 const CODE_TASK_RE = /\b(cr[ée]e[rz]?|g[ée]n[èe]re[rz]?|code[rz]?|programme[rz]?|d[ée]veloppe[rz]?|fais|faire|construi[st]|build|create|make|write)\b[^.?!\n]{0,60}\b(site|application|appli|app|page web|landing|html|css|javascript|typescript|kotlin|pwa|script|fonction|composant|api|jeu|formulaire|tableau de bord|dashboard)\b/i;
 
-async function resolveOtherModel(engine, key, task = 'chat') {
-  const kind = engine === 'claude' && task !== 'code' ? 'haiku' : 'sonnet';
+async function resolveOtherModel(engine, key, task = 'chat', tier = '') {
+  // tier : 'opus' (choisi par l'utilisateur), 'sonnet' (Claude choisi explicitement), sinon automatique
+  const kind = engine === 'claude' && tier ? tier : engine === 'claude' && task !== 'code' ? 'haiku' : 'sonnet';
   const forced = engine === 'claude'
-    ? (task === 'code' ? env('CLAUDE_CODE_MODEL') : env('CLAUDE_CHAT_MODEL')) || env('CLAUDE_MODEL')
-    : { openai: env('OPENAI_MODEL'), deepseek: env('DEEPSEEK_MODEL') }[engine];
+    ? kind === 'opus' ? env('CLAUDE_OPUS_MODEL') : (task === 'code' ? env('CLAUDE_CODE_MODEL') : env('CLAUDE_CHAT_MODEL')) || env('CLAUDE_MODEL')
+    : ({ pro: { openai: env('OPENAI_PRO_MODEL'), deepseek: env('DEEPSEEK_PRO_MODEL') }, full: { openai: env('OPENAI_FULL_MODEL') } }[tier] || {})[engine] || (!tier || tier === 'mini' || tier === 'flash' ? { openai: env('OPENAI_MODEL'), deepseek: env('DEEPSEEK_MODEL') }[engine] : '');
   if (forced) return forced;
-  const cacheKey = engine === 'claude' ? `claude-${kind}` : engine;
+  const cacheKey = engine === 'claude' ? `claude-${kind}` : tier ? `${engine}-${tier}` : engine;
   const c = otherModelCache[cacheKey];
   if (c && Date.now() < c.exp) return c.model;
-  let model = { openai: 'gpt-4o-mini', claude: kind === 'haiku' ? 'claude-haiku-4-5' : 'claude-sonnet-4-5', deepseek: 'deepseek-chat' }[engine];
+  let model = { openai: 'gpt-4o-mini', claude: kind === 'opus' ? 'claude-opus-5-5' : kind === 'haiku' ? 'claude-haiku-4-5' : 'claude-sonnet-4-5', deepseek: tier === 'pro' ? 'deepseek-v4-pro' : 'deepseek-v4-flash' }[engine];
   try {
-    if (engine === 'openai') {
+    if (engine === 'deepseek') {
+      // Les anciens noms « deepseek-chat / deepseek-reasoner » ont été retirés en juillet 2026
+      const r = await fetch('https://api.deepseek.com/models', { headers: { Authorization: `Bearer ${key}` } });
+      if (r.ok) model = pickDeepSeekModel(((await r.json()).data || []).map((m) => m.id), tier === 'pro' ? 'pro' : 'flash');
+    } else if (engine === 'openai') {
       const r = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` } });
-      if (r.ok) model = pickOpenAIModel(((await r.json()).data || []).map((m) => m.id));
+      if (r.ok) model = pickOpenAIModel(((await r.json()).data || []).map((m) => m.id), tier || 'mini');
     } else if (engine === 'claude') {
       const r = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
       if (r.ok) model = pickClaudeModel((await r.json()).data || [], kind);
@@ -281,7 +319,7 @@ export function toOpenAIMessages(contents, system, vision) {
   return msgs;
 }
 /** Conversation (format Gemini) → format Claude */
-export function toClaudeMessages(contents) {
+export function toClaudeMessages(contents, pdfs = []) {
   const out = [];
   for (const c of contents) {
     const role = c.role === 'model' ? 'assistant' : 'user';
@@ -296,7 +334,64 @@ export function toClaudeMessages(contents) {
     else out.push({ role, content: blocks });
   }
   while (out.length && out[0].role !== 'user') out.shift();
+  // 📄 PDF lus directement par Claude (texte, tableaux, images, pages scannées) : ajoutés au dernier message
+  const last = out[out.length - 1];
+  if (pdfs.length && last && last.role === 'user') {
+    const names = pdfs.map((d) => `[Fichier ${d.name}]`);
+    // Le texte extrait par le navigateur devient inutile : on l'enlève pour ne pas payer deux fois
+    last.content = last.content.filter((b) => !(b.type === 'text' && names.some((n) => b.text.trimStart().startsWith(n))));
+    last.content.unshift(...pdfs.map((d) => ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d.data }, title: d.name })));
+    if (!last.content.some((b) => b.type === 'text')) last.content.push({ type: 'text', text: 'Analyse ce document.' });
+  }
   return out;
+}
+
+/** PDF envoyés par le site pour Claude : 5 max, ~2,7 Mo au total, vrais PDF uniquement */
+export function sanitizePdfs(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  let total = 0;
+  for (const d of list.slice(0, 5)) {
+    const data = typeof d?.data === 'string' ? d.data.replace(/\s+/g, '') : '';
+    if (!data.startsWith('JVBER') || !/^[A-Za-z0-9+/=]+$/.test(data)) continue; // « %PDF » en base64
+    if (total + data.length > 3_700_000) break;
+    total += data.length;
+    out.push({ name: String(d.name || 'document.pdf').replace(/[\[\]\n]/g, ' ').slice(0, 120), data });
+  }
+  return out;
+}
+
+/** Réflexion adaptative : Claude Opus / Sonnet 4.6 et plus récents (pas Haiku) */
+export function claudeSupportsAdaptive(model) {
+  const m = String(model || '').match(/claude-(opus|sonnet)-(\d+)(?:-(\d+))?/);
+  if (!m) return false;
+  const major = Number(m[2]), minor = Number(m[3] || 0) > 100 ? 0 : Number(m[3] || 0);
+  return major > 4 || (major === 4 && minor >= 6);
+}
+
+/** Corps de requête Claude « complet » : réflexion, recherche web, exécution de code, PDF */
+export function claudeRequestBody(model, contents, system, opts = {}) {
+  const full = opts.full || null;
+  const think = Boolean(full?.thinking && claudeSupportsAdaptive(model));
+  const tools = [];
+  if (full?.webSearch) tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5, user_location: { type: 'approximate', country: 'ES', timezone: 'Europe/Madrid' } });
+  if (full?.code) tools.push({ type: 'code_execution_20250825', name: 'code_execution' });
+  let sys = system || '';
+  if (tools.length) {
+    sys += `\n\n[OUTILS DE CLAUDE]${full.webSearch ? '\n- Recherche web : utilise-la pour l’actualité, les prix, les lois, les chiffres récents ou tout ce qui a pu changer ; appuie-toi sur les sources trouvées.' : ''}${full.code ? '\n- Exécution de code : utilise-la pour les calculs exacts et l’analyse de données ; donne les résultats dans ta réponse (texte ou tableau Markdown), car les fichiers créés dans le bac à sable ne peuvent pas être transmis.' : ''}`;
+  }
+  const maxTokens = think ? Math.min(32000, Math.max(16000, Number(opts.maxTokens) || 16000)) : Math.min(32000, Number(opts.maxTokens) || 16000);
+  const messages = toClaudeMessages(contents, opts.pdfs || []);
+  if (opts.continuation?.length) messages.push({ role: 'assistant', content: opts.continuation });
+  return {
+    model,
+    system: sys || undefined,
+    messages,
+    max_tokens: maxTokens,
+    stream: true,
+    ...(think ? { thinking: { type: 'adaptive' } } : {}),
+    ...(tools.length ? { tools } : {}),
+  };
 }
 
 /** Lance un moteur non-Gemini en streaming ; renvoie la réponse HTTP */
@@ -308,15 +403,25 @@ async function callOtherEngine(engine, key, model, contents, system, opts) {
       return await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model, system: system || undefined, messages: toClaudeMessages(contents), max_tokens: Math.min(32000, Number(opts.maxTokens) || 16000), stream: true }),
+        body: JSON.stringify(claudeRequestBody(model, contents, system, opts)),
+        signal: ctrl.signal,
+      });
+    }
+    if (engine === 'openai' && opts.full) {
+      return await fetch('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(openaiResponsesBody(model, contents, system, opts)),
         signal: ctrl.signal,
       });
     }
     const url = engine === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions';
+    // DeepSeek : réflexion activée quand il est choisi, désactivée en secours (plus rapide)
+    const ds = engine === 'deepseek' && !opts.plainDeepSeek ? (opts.full ? { thinking: { type: 'enabled' }, reasoning_effort: 'high' } : { thinking: { type: 'disabled' } }) : {};
     return await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: toOpenAIMessages(contents, system, engine === 'openai'), stream: true }),
+      body: JSON.stringify({ model, messages: toOpenAIMessages(contents, system, engine === 'openai'), stream: true, ...ds }),
       signal: ctrl.signal,
     });
   } catch (e) {
@@ -331,6 +436,195 @@ async function callOtherEngine(engine, key, model, contents, system, opts) {
 export function otherStreamText(engine, json) {
   if (engine === 'claude') return json?.type === 'content_block_delta' && json.delta?.type === 'text_delta' ? json.delta.text || '' : '';
   return json?.choices?.[0]?.delta?.content || '';
+}
+
+/** ChatGPT « complet » (API Responses) : réflexion, recherche web, exécution de code, PDF */
+export function openaiResponsesBody(model, contents, system, opts = {}) {
+  const input = [];
+  for (const c of contents) {
+    const role = c.role === 'model' ? 'assistant' : 'user';
+    const text = c.parts.filter((p) => typeof p.text === 'string').map((p) => p.text).join('\n') || ' ';
+    if (role === 'assistant') { input.push({ role, content: text }); continue; }
+    const content = [{ type: 'input_text', text }];
+    for (const p of c.parts) if (p.inlineData && /^image\//.test(p.inlineData.mimeType)) content.push({ type: 'input_image', image_url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` });
+    input.push({ role, content });
+  }
+  const last = input[input.length - 1];
+  if ((opts.pdfs || []).length && last?.role === 'user') {
+    const names = opts.pdfs.map((d) => `[Fichier ${d.name}]`);
+    const t = last.content[0];
+    // Texte extrait par le navigateur retiré : ChatGPT lit le PDF lui-même
+    t.text = t.text.split(/\n(?=\[Fichier )/).filter((seg) => !names.some((n) => seg.trimStart().startsWith(n))).join('\n') || 'Analyse ce document.';
+    last.content.push(...opts.pdfs.map((d) => ({ type: 'input_file', filename: d.name, file_data: `data:application/pdf;base64,${d.data}` })));
+  }
+  const tools = [];
+  if (opts.full?.webSearch) tools.push({ type: 'web_search', user_location: { type: 'approximate', country: 'ES', timezone: 'Europe/Madrid' } });
+  if (opts.full?.code) tools.push({ type: 'code_interpreter', container: { type: 'auto' } });
+  return {
+    model,
+    instructions: (system || '') + (opts.full?.code ? '\n\n[OUTILS] Exécution de code : donne les résultats dans ta réponse (texte ou tableau Markdown) ; les fichiers créés ne peuvent pas être transmis.' : ''),
+    input,
+    stream: true,
+    store: false,
+    ...(opts.full?.thinking && /^(gpt-[5-9]|o\d)/.test(model) ? { reasoning: { effort: 'medium' } } : {}),
+    ...(tools.length ? { tools } : {}),
+    ...(opts.maxTokens ? { max_output_tokens: Math.min(64000, Math.max(16000, Number(opts.maxTokens))) } : {}),
+  };
+}
+
+/** Flux ChatGPT (API Responses) → format Gemini attendu par le site */
+export async function streamOpenAIResponses(res, { send }) {
+  const sources = new Set();
+  let gotText = false;
+  let error = '';
+  const progress = (t) => send(`data: ${JSON.stringify({ boua: { progress: t, raw: true } })}\n\n`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  const said = new Set();
+  const once = async (k, t) => { if (!said.has(k) && !gotText) { said.add(k); await progress(t); } };
+  const handle = async (line) => {
+    const l = line.replace(/\r$/, '');
+    if (!l.startsWith('data:')) return;
+    const d = l.slice(5).trim();
+    if (!d || d === '[DONE]') return;
+    let j;
+    try { j = JSON.parse(d); } catch (e) { return; }
+    const t = j.type || '';
+    if (t === 'error' || t === 'response.failed') { error = j.message || j.error?.message || j.response?.error?.message || 'Erreur'; return; }
+    if (t === 'response.output_text.delta' && j.delta) {
+      gotText = true;
+      await send(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: j.delta }] } }] })}\n\n`);
+    } else if (t.startsWith('response.reasoning')) await once('r', '💭 ChatGPT réfléchit…');
+    else if (t.startsWith('response.web_search_call')) await once('w', '🔎 ChatGPT cherche sur internet…');
+    else if (t.startsWith('response.code_interpreter_call')) await once('c', '⚙️ ChatGPT exécute du code…');
+    else if (t === 'response.output_text.annotation.added' && j.annotation?.url && !sources.has(j.annotation.url)) {
+      sources.add(j.annotation.url);
+      await send(`data: ${JSON.stringify({ candidates: [{ groundingMetadata: { groundingChunks: [{ web: { uri: j.annotation.url, title: String(j.annotation.title || j.annotation.url).slice(0, 300) } }] } }] })}\n\n`);
+    }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      await handle(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+    }
+  }
+  if (buf) await handle(buf);
+  return { gotText, error };
+}
+
+/** Gemini choisi : les PDF d'origine sont lus directement (le texte extrait est retiré) */
+export function geminiContentsWithPdfs(contents, pdfs) {
+  if (!pdfs?.length) return contents;
+  const out = JSON.parse(JSON.stringify(contents));
+  const last = [...out].reverse().find((c) => c.role === 'user');
+  if (!last) return contents;
+  const names = pdfs.map((d) => `[Fichier ${d.name}]`);
+  last.parts = last.parts.filter((p) => !(typeof p.text === 'string' && names.some((n) => p.text.trimStart().startsWith(n))));
+  last.parts.push(...pdfs.map((d) => ({ inlineData: { mimeType: 'application/pdf', data: d.data } })));
+  return out;
+}
+
+/**
+ * Flux Claude → format Gemini attendu par le site.
+ * Gère le texte, la réflexion, la recherche web (sources), l'exécution de code
+ * et les pauses des longues tâches (« pause_turn » → on relance pour continuer).
+ */
+export async function streamClaude(res, { send, again }) {
+  const sources = new Set();
+  let gotText = false;
+  let error = '';
+  let r = res;
+  let continuation = [];
+  const progress = (t) => send(`data: ${JSON.stringify({ boua: { progress: t, raw: true } })}\n\n`);
+  const addSources = async (list, query) => {
+    const chunks = [];
+    for (const it of list || []) {
+      const uri = it?.url || it?.uri;
+      if (!uri || !/^https?:\/\//i.test(uri) || sources.has(uri)) continue;
+      sources.add(uri);
+      chunks.push({ web: { uri, title: String(it.title || uri).slice(0, 300) } });
+    }
+    if (chunks.length || query) await send(`data: ${JSON.stringify({ candidates: [{ groundingMetadata: { groundingChunks: chunks, webSearchQueries: query ? [query] : [] } }] })}\n\n`);
+  };
+  for (let round = 0; round < 4; round++) {
+    const blocks = [];
+    let paused = false;
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const handle = async (line) => {
+      const l = line.replace(/\r$/, '');
+      if (!l.startsWith('data:')) return;
+      const d = l.slice(5).trim();
+      if (!d || d === '[DONE]') return;
+      let j;
+      try { j = JSON.parse(d); } catch (e) { return; }
+      if (j?.type === 'error' || j?.error) { error = j.error?.message || 'Erreur'; return; }
+      if (j.type === 'content_block_start') {
+        const b = JSON.parse(JSON.stringify(j.content_block || {}));
+        if (b.type === 'server_tool_use') b._json = '';
+        blocks[j.index] = b;
+        if (b.type === 'thinking' && !gotText) await progress('💭 Claude réfléchit…');
+        if (b.type === 'server_tool_use' && b.name !== 'web_search' && !gotText) await progress('⚙️ Claude exécute du code…');
+        if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) await addSources(b.content);
+        return;
+      }
+      if (j.type === 'content_block_delta') {
+        const b = blocks[j.index];
+        const dl = j.delta || {};
+        if (dl.type === 'text_delta') {
+          if (b) b.text = (b.text || '') + (dl.text || '');
+          if (dl.text) {
+            gotText = true;
+            await send(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: dl.text }] } }] })}\n\n`);
+          }
+        } else if (dl.type === 'thinking_delta' && b) b.thinking = (b.thinking || '') + (dl.thinking || '');
+        else if (dl.type === 'signature_delta' && b) b.signature = dl.signature;
+        else if (dl.type === 'input_json_delta' && b) b._json += dl.partial_json || '';
+        else if (dl.type === 'citations_delta' && b) {
+          (b.citations = b.citations || []).push(dl.citation);
+          if (dl.citation?.url) await addSources([dl.citation]);
+        }
+        return;
+      }
+      if (j.type === 'content_block_stop') {
+        const b = blocks[j.index];
+        if (b?.type === 'server_tool_use') {
+          try { b.input = b._json ? JSON.parse(b._json) : b.input || {}; } catch (e) { b.input = {}; }
+          delete b._json;
+          if (b.name === 'web_search' && b.input?.query) {
+            await addSources([], String(b.input.query).slice(0, 200));
+            if (!gotText) await progress(`🔎 Claude cherche sur internet : « ${String(b.input.query).slice(0, 120)} »`);
+          }
+        }
+        return;
+      }
+      if (j.type === 'message_delta' && j.delta?.stop_reason === 'pause_turn') paused = true;
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        await handle(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    }
+    if (buf) await handle(buf);
+    if (!paused || error || !again) break;
+    // Longue tâche mise en pause par Anthropic : on renvoie le début de la réponse pour qu'il continue
+    continuation = continuation.concat(blocks.filter(Boolean).map((b) => { const c = { ...b }; delete c._json; return c; }));
+    const next = await again(continuation);
+    if (!next.ok) { error = `Suite interrompue (HTTP ${next.status})`; break; }
+    r = next;
+  }
+  return { gotText, error };
 }
 
 /* ---------------- Recherche web propre à BOUA Cloud (Google Actualités, gratuit, sans clé) ---------------- */
@@ -1876,7 +2170,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 46, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 50, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -1940,7 +2234,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 46, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 50, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -2082,6 +2376,7 @@ export default async function handler(req) {
     return jsonError(400, e.message, origin);
   }
   const isImage = body.mode === 'image';
+  const pdfDocs = sanitizePdfs(body.pdfs); // PDF lus directement par Claude
   const plain = Boolean(body.noSearch); // ex. scénario de vidéo : aucune recherche web / temps réel
   const speed = body.speed === 'fast' ? 'fast' : 'quality';
   const system = typeof body.systemInstruction === 'string' ? body.systemInstruction.slice(0, 60000) : '';
@@ -2091,25 +2386,35 @@ export default async function handler(req) {
   const wantWeb = Boolean(body.web || body.webSearch || body.search || body.googleSearch) && !isImage;
   const ATTEMPT_TIMEOUT_MS = 12000; // délai max d'attente d'un modèle avant de passer au suivant
   const callOnce = async (key, model, withWeb, override) => {
-    const payload = { contents: override || contents };
+    const payload = { contents: override || (gemFull ? geminiContentsWithPdfs(contents, pdfDocs) : contents) };
+    // Gemini choisi : exécution de code en plus (calculs exacts, analyse de données)
+    const codeTool = gemFull && !override && speed === 'quality';
     // Sans outil de recherche : on interdit explicitement tout appel de fonction
     // (sinon le modèle tente une « recherche Google » inexistante → MALFORMED_FUNCTION_CALL, réponse vide)
-    if (!isImage) payload.systemInstruction = { parts: [{ text: (system ? system + '\n\n' : '') + (withWeb ? '' : NO_TOOLS_NOTE) }] };
+    if (!isImage) payload.systemInstruction = { parts: [{ text: (system ? system + '\n\n' : '') + (withWeb || codeTool ? '' : NO_TOOLS_NOTE) + (codeTool ? '\n[OUTILS] Exécution de code : utilise-la pour les calculs exacts et l’analyse de données, puis donne le résultat en texte ou tableau Markdown.' : '') }] };
     payload.generationConfig = isImage
       ? { responseModalities: ['TEXT', 'IMAGE'], ...(body.aspectRatio ? { imageConfig: { aspectRatio: String(body.aspectRatio).slice(0, 8) } } : {}) }
       : {
           temperature,
           maxOutputTokens: Math.min(65536, Math.max(1024, Number(body.maxTokens) || (speed === 'fast' ? 16384 : 32768))),
-          ...(/gemini-3|latest/.test(model) && !noThinkCfg.has(model) ? { thinkingConfig: { thinkingLevel: speed === 'fast' || override ? 'low' : 'medium' } } : {}),
+          ...(/gemini-3|latest/.test(model) && !noThinkCfg.has(model) ? { thinkingConfig: { thinkingLevel: speed === 'fast' || override ? 'low' : gemFull ? 'high' : 'medium' } } : {}),
         };
     if (!isImage) payload.safetySettings = SAFETY_SETTINGS; // actualité, politique, conflits : informer sans bloquer
     if (withWeb) payload.tools = [{ google_search: {} }];
+    if (codeTool && !/lite/.test(model)) payload.tools = [...(payload.tools || []), { code_execution: {} }];
     const url = isImage ? `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent` : `${GEMINI_BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), isImage ? 90000 : ATTEMPT_TIMEOUT_MS);
     try {
       // SÉCURITÉ : la clé part dans un en-tête, jamais dans l'URL
       let res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload), signal: ctrl.signal });
+      if (res.status === 400 && payload.tools?.some((t) => t.code_execution)) {
+        // Exécution de code (ou son mélange avec la recherche Google) refusée par ce modèle : on la retire
+        logEvent('gemini-code-refuse', model);
+        payload.tools = payload.tools.filter((t) => !t.code_execution);
+        if (!payload.tools.length) delete payload.tools;
+        res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload), signal: ctrl.signal });
+      }
       if (res.status === 400 && payload.generationConfig?.thinkingConfig) {
         const msg = await res.clone().text().catch(() => '');
         if (/thinking/i.test(msg)) {
@@ -2185,7 +2490,21 @@ export default async function handler(req) {
   // Ordre des moteurs : préférence de l'utilisateur, sinon Gemini (gratuit) puis les autres en secours
   const configured = { gemini: apiKeys.length > 0, claude: Boolean(otherKeys.claude), openai: Boolean(otherKeys.openai), deepseek: Boolean(otherKeys.deepseek) };
   const baseOrder = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase().replace('chatgpt', 'openai')).filter((x) => x in configured);
-  const wanted = String(body.engine || 'auto').toLowerCase().replace('chatgpt', 'openai');
+  let wanted = String(body.engine || 'auto').toLowerCase().replace('chatgpt', 'openai');
+  // Modèle précis choisi par l'utilisateur → [moteur, version]
+  const VARIANTS = {
+    gemini: ['gemini', 'flash'], 'gemini-flash': ['gemini', 'flash'], 'gemini-pro': ['gemini', 'pro'],
+    claude: ['claude', 'sonnet'], sonnet: ['claude', 'sonnet'], opus: ['claude', 'opus'], haiku: ['claude', 'haiku'],
+    openai: ['openai', 'full'], 'openai-pro': ['openai', 'pro'], 'openai-mini': ['openai', 'mini'],
+    deepseek: ['deepseek', 'pro'], 'deepseek-pro': ['deepseek', 'pro'], 'deepseek-flash': ['deepseek', 'flash'],
+  };
+  const variant = VARIANTS[wanted]?.[1] || '';
+  if (VARIANTS[wanted]) wanted = VARIANTS[wanted][0];
+  const claudeTier = wanted === 'claude' ? variant : '';
+  // IA choisie par l'utilisateur → toutes ses fonctions (désactivables : GEMINI_TOOLS / OPENAI_TOOLS / DEEPSEEK_TOOLS = 0)
+  const gemFull = wanted === 'gemini' && !isImage && env('GEMINI_TOOLS') !== '0';
+  const TOOLS_ENV = { claude: 'CLAUDE_TOOLS', openai: 'OPENAI_TOOLS', deepseek: 'DEEPSEEK_TOOLS' };
+  const fullFor = (e) => wanted === e && !isImage && Boolean(TOOLS_ENV[e]) && env(TOOLS_ENV[e]) !== '0';
   let order = (wanted in configured ? [wanted, ...baseOrder.filter((x) => x !== wanted)] : baseOrder).filter((e) => configured[e]);
   if (body.engineOnly && wanted in configured) order = configured[wanted] ? [wanted] : []; // mode /comparer : un seul moteur
   // SITES / APPLICATIONS / CODE : Claude Sonnet passe en premier (meilleur en code), Gemini reste en secours.
@@ -2211,6 +2530,11 @@ export default async function handler(req) {
       if (newsy) candidates = [...candidates.filter((m) => !/lite/.test(m)), ...candidates.filter((m) => /lite/.test(m))];
       const good = lastGood[speed];
       if (good && candidates.includes(good) && !(newsy && /lite/.test(good))) candidates = [good, ...candidates.filter((m) => m !== good)];
+    }
+    // Gemini Pro choisi : les modèles Pro d'abord, Flash en secours (si la clé n'a pas accès à Pro)
+    if (!isImage && wanted === 'gemini' && variant === 'pro') {
+      const pro = (models.pro || []).filter((m) => !isBad(m));
+      candidates = [...pro.slice(0, 3), ...candidates.filter((m) => !pro.includes(m))];
     }
   }
 
@@ -2242,7 +2566,7 @@ export default async function handler(req) {
         `data: ${JSON.stringify({
           boua: {
             engine,
-            engineLabel: ENGINE_LABELS[engine],
+            engineLabel: engineLabelFor(engine, model),
             model,
             webAvailable: webUsed || webResults.length > 0,
             searched: webResults.length > 0,
@@ -2493,7 +2817,7 @@ export default async function handler(req) {
       // VITESSE : la recherche Google intégrée de Gemini ajoute souvent 10 à 40 s.
       // Si BOUA a déjà ses propres résultats (actualités ou données temps réel), on répond directement avec eux.
       // Question d'actualité sans résultats BOUA : la recherche Google de Gemini prend le relais
-      const useGoogle = (wantWeb || newsy) && !realtimeHit && webResults.length < 3;
+      const useGoogle = (wantWeb || newsy || (gemFull && speed === 'quality')) && !realtimeHit && webResults.length < 3;
       if (!isImage) logEvent('preparation', `actualites=${webResults.length} tempsreel=${realtimeHit} google=${useGoogle} ${Date.now() - startedAt} ms`);
       const triedGem = new Set();
       for (const engine of order) {
@@ -2545,7 +2869,7 @@ export default async function handler(req) {
                     if (r3.ok) outcome = await pipeGemini(r3, m, false);
                   }
                   if (outcome === 'ok') {
-                    lastGood[speed] = m;
+                    if (!/-pro/.test(m)) lastGood[speed] = m;
                     logEvent('ok', `${m} ${speed}${g && r.__web !== false ? ' +google' : ''} ${Date.now() - startedAt} ms`);
                     return;
                   }
@@ -2566,7 +2890,7 @@ export default async function handler(req) {
                     if (r2.ok) {
                       const o2 = await pipeGemini(r2, m, false);
                       if (o2 === 'ok') {
-                        lastGood[speed] = m;
+                        if (!/-pro/.test(m)) lastGood[speed] = m;
                         return;
                       }
                       if (o2 && o2.cut) {
@@ -2617,13 +2941,34 @@ export default async function handler(req) {
         /* ---------- ChatGPT / Claude / DeepSeek ---------- */
         const key = otherKeys[engine];
         let model = '';
+        let claudeOpts = {};
         if (engineDead(engine)) {
           tried.push(`${ENGINE_LABELS[engine]} → crédit épuisé (ignoré)`);
           continue;
         }
         try {
-          model = await resolveOtherModel(engine, key, codeTask ? 'code' : 'chat');
-          const r = await callOtherEngine(engine, key, model, contents, system, { maxTokens: engine === 'claude' && !codeTask ? Math.min(Number(body.maxTokens) || 8192, 8192) : body.maxTokens });
+          const tier = engine === 'claude' ? claudeTier : wanted === engine ? variant : '';
+          model = await resolveOtherModel(engine, key, codeTask ? 'code' : 'chat', tier);
+          // IA choisie par l'utilisateur : toutes ses fonctions
+          //  Claude / ChatGPT : réflexion, recherche web, exécution de code, PDF · DeepSeek : réflexion (modèle « pro »)
+          // (DeepSeek Flash reste en mode rapide, sans réflexion)
+          const fullClaude = tier && fullFor(engine) && !(engine === 'deepseek' && tier !== 'pro') ? (engine === 'deepseek' ? { thinking: true } : { thinking: true, webSearch: true, code: true }) : null;
+          claudeOpts = {
+            maxTokens: engine === 'claude' && !codeTask && !fullClaude ? Math.min(Number(body.maxTokens) || 8192, 8192) : body.maxTokens,
+            timeoutMs: fullClaude ? 60000 : undefined, // modèles puissants et outils : plus de temps
+            full: fullClaude,
+            pdfs: engine === 'claude' || (engine === 'openai' && fullClaude) ? pdfDocs : [],
+          };
+          let r = await callOtherEngine(engine, key, model, contents, system, claudeOpts);
+          if (r.status === 400 && fullClaude) {
+            // Outil ou réflexion non disponibles sur ce compte / ce modèle : on réessaie en mode simple
+            const why400 = (await readErr(r)) || '';
+            if (!/credit|balance/i.test(why400)) {
+              logEvent('outils-refuses', `${ENGINE_LABELS[engine]} : mode complet refusé (${why400.slice(0, 120)}) → mode simple`);
+              claudeOpts = { ...claudeOpts, full: null, pdfs: engine === 'claude' ? claudeOpts.pdfs : [], plainDeepSeek: engine === 'deepseek' };
+              r = await callOtherEngine(engine, key, model, contents, system, claudeOpts);
+            } else r = new Response(JSON.stringify({ error: { message: why400 } }), { status: 400 });
+          }
           if (!r.ok) {
             lastMsg = (await readErr(r)) || `HTTP ${r.status}`;
             const why = reasonOf(r.status, lastMsg);
@@ -2632,16 +2977,34 @@ export default async function handler(req) {
               logEvent('moteur-sans-credit', `${ENGINE_LABELS[engine]} → ${why} (ignoré 20 min)`);
             }
             tried.push(`${ENGINE_LABELS[engine]} ${model} → ${why}`);
-            if (r.status === 404) { delete otherModelCache[engine]; delete otherModelCache['claude-haiku']; delete otherModelCache['claude-sonnet']; }
+            if (r.status === 404) { delete otherModelCache[engine]; delete otherModelCache['claude-haiku']; delete otherModelCache['claude-sonnet']; delete otherModelCache['claude-opus']; for (const t of ['full', 'pro', 'mini', 'flash']) delete otherModelCache[`${engine}-${t}`]; }
             continue;
           }
           await send(`: modele ${model}\n\n`);
           await sendMeta(engine, model, false);
+          if (engine === 'openai' && claudeOpts.full) {
+            const out = await streamOpenAIResponses(r, { send });
+            if (out.error) lastMsg = out.error;
+            if (out.gotText) return;
+            tried.push(`${ENGINE_LABELS[engine]} ${model} → ${out.error ? out.error.slice(0, 80) : 'réponse vide'}`);
+            continue;
+          }
+          if (engine === 'claude') {
+            const out = await streamClaude(r, {
+              send,
+              again: (continuation) => callOtherEngine('claude', key, model, contents, system, { ...claudeOpts, continuation }),
+            });
+            if (out.error) lastMsg = out.error;
+            if (out.gotText) return;
+            tried.push(`${ENGINE_LABELS[engine]} ${model} → ${out.error ? out.error.slice(0, 80) : 'réponse vide'}`);
+            continue;
+          }
           // Conversion du flux vers le format Gemini attendu par le site
           const reader = r.body.getReader();
           const dec = new TextDecoder();
           let buf = '';
           let gotText = false;
+          let thinkingShown = false;
           const handle = async (line) => {
             const l = line.replace(/\r$/, '');
             if (!l.startsWith('data:')) return;
@@ -2652,6 +3015,10 @@ export default async function handler(req) {
               if (j?.type === 'error' || j?.error) {
                 lastMsg = j.error?.message || 'Erreur';
                 return;
+              }
+              if (engine === 'deepseek' && !gotText && !thinkingShown && j?.choices?.[0]?.delta?.reasoning_content) {
+                thinkingShown = true; // DeepSeek réfléchit avant de répondre
+                await send(`data: ${JSON.stringify({ boua: { progress: '💭 DeepSeek réfléchit…', raw: true } })}\n\n`);
               }
               const t = otherStreamText(engine, j);
               if (t) {
