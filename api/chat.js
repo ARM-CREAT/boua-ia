@@ -124,6 +124,7 @@ export async function verifyFirebaseIdToken(token, projectId = PROJECT_ID, nowSe
 
 /* ---------------- Moteurs sans crédit (mémorisés 20 min pour ne pas les attendre) ---------------- */
 const deadEngines = new Map();
+const deadWhy = new Map();
 const engineDead = (e) => (deadEngines.get(e) || 0) > Date.now();
 
 /* ---------------- Limite de débit (par instance) ---------------- */
@@ -2172,7 +2173,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 51, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 52, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -2236,7 +2237,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 51, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 52, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -2573,6 +2574,8 @@ export default async function handler(req) {
             webAvailable: webUsed || webResults.length > 0,
             searched: webResults.length > 0,
             sources: webResults.map((r) => ({ uri: r.uri, title: `${r.title}${r.source ? ' — ' + r.source : ''}${r.date ? ' (' + r.date + ')' : ''}` })),
+            // Pourquoi l'IA choisie n'a pas répondu (affiché dans BOUA en touchant « au lieu de … »)
+            ...(tried.length ? { skipped: tried.slice(0, 4).map((t) => String(t).slice(0, 220)) } : {}),
           },
         })}\n\n`
       );
@@ -2946,8 +2949,9 @@ export default async function handler(req) {
         const key = otherKeys[engine];
         let model = '';
         let claudeOpts = {};
-        if (engineDead(engine)) {
-          tried.push(`${ENGINE_LABELS[engine]} → crédit épuisé (ignoré)`);
+        // IA choisie par l'utilisateur : on la réessaie toujours (le crédit a pu être rechargé entre-temps)
+        if (engineDead(engine) && wanted !== engine) {
+          tried.push(`${ENGINE_LABELS[engine]} → ${deadWhy.get(engine) || 'crédit épuisé'} (ignoré quelques minutes)`);
           continue;
         }
         try {
@@ -2978,9 +2982,11 @@ export default async function handler(req) {
             const why = reasonOf(r.status, lastMsg);
             if (why === 'crédit épuisé' || why === 'clé refusée') {
               deadEngines.set(engine, Date.now() + 20 * 60 * 1000);
+              deadWhy.set(engine, why);
               logEvent('moteur-sans-credit', `${ENGINE_LABELS[engine]} → ${why} (ignoré 20 min)`);
             }
-            tried.push(`${ENGINE_LABELS[engine]} ${model} → ${why}`);
+            // La raison réelle (message du fournisseur) est gardée pour l'afficher dans BOUA
+            tried.push(`${engineLabelFor(engine, model)} (${model}) → ${why} : ${String(lastMsg).replace(/\s+/g, ' ').slice(0, 140)}`);
             if (r.status === 404) { delete otherModelCache[engine]; delete otherModelCache['claude-haiku']; delete otherModelCache['claude-sonnet']; delete otherModelCache['claude-opus']; for (const t of ['full', 'pro', 'mini', 'flash']) delete otherModelCache[`${engine}-${t}`]; }
             continue;
           }
