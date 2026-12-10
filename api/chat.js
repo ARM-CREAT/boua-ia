@@ -1977,6 +1977,8 @@ const BLOCK_RE = /SAFETY|PROHIBITED|BLOCKLIST|SPII|RECITATION|OTHER|LANGUAGE/;
 
 /* ---------------- DONNÉES EN TEMPS RÉEL (gratuites, sans clé) ---------------- */
 // Détection rapide : on n'interroge l'IA (extraction) que si ces mots sont présents
+/** Question qui attend un chiffre précis (prix, tarif, taux…) : les titres d'actualité ne suffisent pas → recherche Google */
+export const FIGURE_RE = /(\bprix\b|tarifs?\b|co[ûu]te?s?\b|combien (co[ûu]te|vaut|valent|gagne)|precios?\b|cu[áa]nto (cuesta|vale|cobra)|\bprices?\b|how much|\bcours (du|de la|de l)|\btaux\b|salaires?\b|\bsmic\b|\bsmi\b|montant|population|nombre (de|d')|\bgasoil|gazole|gasóleo|diesel|essence|carburant|gasolina)/i;
 export const REALTIME_RE = new RegExp(String.raw`(m[ée]t[ée]o|temps qu.il fait|quel temps|temp[ée]rature (à|a|en|au|de|aujourd)|pr[ée]visions? (météo|du temps|pour)|\bil (pleut|neige)\b|\bpluie\b|\bclima\b|qu[ée] tiempo|el tiempo (en|hoy|mañana|para)|\blluvia|weather|forecast|طقس|taux de change|tipo de cambio|exchange rate|cours (de l.|du) ?(euro|dollar|franc|dirham|yen|livre)|\bdevises?\b|\bdivisas?\b|currency|(convertir|conversion|combien (font|fait|vaut|valent)|cu[áa]nto (es|son|vale)n?|how much is)[^.?!
 ]{0,40}(€|\$|euros?|dollars?|fcfa|f ?cfa|cfa|xof|xaf|usd|eur|gbp|dirhams?|yens?|yuans?|livres? sterling|francs? (cfa|suisses?)|pesos?|nairas?|cedis?)\b|\b\d[\d\s.,]*\s?(€|\$|euros?|dollars?|fcfa|f ?cfa|cfa|xof|xaf|usd|eur|gbp|dirhams?|yens?|yuans?|livres? sterling|francs? (cfa|suisses?)|pesos?|nairas?|cedis?)\s+(en|à|a|in|to|vers)\s+(€|\$|euros?|dollars?|fcfa|f ?cfa|cfa|xof|xaf|usd|eur|gbp|dirhams?|yens?|yuans?|livres? sterling|francs? (cfa|suisses?)|pesos?|nairas?|cedis?)\b|quelle heure|qu.elle heure est|heure (actuelle|locale)|qu[ée] hora|what time|fuseau horaire)`, 'i');
 
@@ -2170,7 +2172,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 50, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 51, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -2234,7 +2236,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 50, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 51, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -2473,7 +2475,7 @@ export default async function handler(req) {
     const facts = referenceFacts(userText);
     if ((webResults.length || facts.length || socialPlatforms.length) && lastUser) {
       const today = new Date().toISOString().slice(0, 10);
-      let block = `\n\n[INFORMATIONS VÉRIFIÉES — consultées le ${today}. RÈGLES STRICTES : 1) n'affirme QUE ce qui est écrit ci-dessous ou dans les faits de référence ; 2) ne déduis jamais un fait à partir d'un simple titre (un titre qui cite plusieurs pays ne veut pas dire qu'ils sont alliés) ; 3) si une information n'y figure pas, dis « je n'ai pas pu le vérifier » au lieu de deviner ; 4) cite la source et la date de chaque fait important ; 5) en cas de contradiction, la source la plus récente l'emporte.]\n`;
+      let block = `\n\n[INFORMATIONS VÉRIFIÉES — consultées le ${today}. RÈGLES STRICTES : 1) n'affirme QUE ce qui est écrit ci-dessous, dans les faits de référence ou dans les résultats de TA PROPRE recherche web (Google ou autre) si tu en as une ; 2) ne déduis jamais un fait à partir d'un simple titre (un titre qui cite plusieurs pays ne veut pas dire qu'ils sont alliés) ; 3) si la réponse (un prix, un chiffre…) n'est pas ci-dessous, utilise ta recherche web pour la trouver ; seulement si elle reste introuvable, dis « je n'ai pas pu le vérifier » au lieu de deviner ; 4) cite la source et la date de chaque fait important ; 5) en cas de contradiction, la source la plus récente l'emporte.]\n`;
       if (facts.length) block += `\nFAITS DE RÉFÉRENCE (sûrs) :\n${facts.join('\n')}\n`;
       if (socialPlatforms.length) {
         block += `\nRÉSULTATS RÉSEAUX SOCIAUX (recherche « ${socialQuery} ») — RÈGLES : ce sont des PUBLICATIONS, pas des faits vérifiés : attribue chaque contenu à son auteur (« selon la vidéo de la chaîne X sur YouTube… »), donne le lien, la date et les chiffres (vues, votes) SEULEMENT s'ils figurent ci-dessous ; ne les invente jamais ; signale quand une publication contredit des sources fiables ; si une plateforme n'a rien donné, dis-le clairement (« je n'ai pas trouvé de publication publique sur TikTok ») et rappelle que Facebook, Instagram, TikTok et X ne montrent qu'une partie de leurs contenus aux moteurs de recherche.\n`;
@@ -2525,9 +2527,9 @@ export default async function handler(req) {
     candidates = freshCandidates.length ? freshCandidates : allCandidates;
     if (!isImage) {
       // VITESSE : questions simples → modèles « Lite » d'abord ; puis le dernier modèle qui a fonctionné en tête
-      if (speed === 'fast' && !newsy) candidates = [...candidates.filter((m) => /lite/.test(m)), ...candidates.filter((m) => !/lite/.test(m))];
+      if (speed === 'fast' && !newsy && !FIGURE_RE.test(qText0)) candidates = [...candidates.filter((m) => /lite/.test(m)), ...candidates.filter((m) => !/lite/.test(m))];
       // Exactitude : pour l'actualité, les modèles précis passent avant les modèles « lite »
-      if (newsy) candidates = [...candidates.filter((m) => !/lite/.test(m)), ...candidates.filter((m) => /lite/.test(m))];
+      if (newsy || FIGURE_RE.test(qText0)) candidates = [...candidates.filter((m) => !/lite/.test(m)), ...candidates.filter((m) => /lite/.test(m))];
       const good = lastGood[speed];
       if (good && candidates.includes(good) && !(newsy && /lite/.test(good))) candidates = [good, ...candidates.filter((m) => m !== good)];
     }
@@ -2817,7 +2819,9 @@ export default async function handler(req) {
       // VITESSE : la recherche Google intégrée de Gemini ajoute souvent 10 à 40 s.
       // Si BOUA a déjà ses propres résultats (actualités ou données temps réel), on répond directement avec eux.
       // Question d'actualité sans résultats BOUA : la recherche Google de Gemini prend le relais
-      const useGoogle = (wantWeb || newsy || (gemFull && speed === 'quality')) && !realtimeHit && webResults.length < 3;
+      // Recherche Google : aussi quand on attend un chiffre précis (les titres d'actualité ne donnent pas le prix du jour)
+      const figureQ = FIGURE_RE.test(qText0);
+      const useGoogle = (wantWeb || newsy || figureQ || (gemFull && speed === 'quality')) && !realtimeHit && (webResults.length < 3 || figureQ || gemFull);
       if (!isImage) logEvent('preparation', `actualites=${webResults.length} tempsreel=${realtimeHit} google=${useGoogle} ${Date.now() - startedAt} ms`);
       const triedGem = new Set();
       for (const engine of order) {
