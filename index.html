@@ -2536,7 +2536,7 @@
       return false;
     }
 
-    function showToast(msg, type = 'info') {
+    function showToast(msg, type = 'info', ms = 2800) {
       const stack = document.getElementById('toast-stack');
       const el = document.createElement('div');
       const cls = {
@@ -2550,8 +2550,13 @@
       setTimeout(() => {
         el.style.opacity = '0';
         setTimeout(() => el.remove(), 300);
-      }, 2800);
+      }, ms);
     }
+    // « (au lieu de …) ⓘ » : toucher pour voir pourquoi l'IA choisie n'a pas répondu
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest && e.target.closest('[data-skip-reason]');
+      if (el) showToast(el.getAttribute('data-skip-reason'), 'error', 15000);
+    });
 
     function escapeHtml(str) {
       return String(str)
@@ -6372,7 +6377,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       if (!text) throw new Error(streamError || 'Réponse vide de BOUA Cloud.');
       if (streamError) incomplete = true;
       if (((text.match(/```/g) || []).length % 2) === 1) incomplete = true; // bloc de code resté ouvert
-      return { rawText: text, incomplete, sources, webChecked: searched || sources.length > 0, webAttempted: Boolean(meta?.webAvailable), model: meta?.model, cloudEngine: meta?.engineLabel || '' };
+      return { rawText: text, incomplete, sources, webChecked: searched || sources.length > 0, webAttempted: Boolean(meta?.webAvailable), model: meta?.model, cloudEngine: meta?.engineLabel || '', skipped: Array.isArray(meta?.skipped) ? meta.skipped.slice(0, 4) : [] };
     }
 
     async function invokeSingleEngine(providerId, chatMessages, signal, onDelta) {
@@ -7572,6 +7577,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           if (m.isError) o.isError = true;
           if (m.webChecked) o.webChecked = true;
           if (m.cloudEngine) o.cloudEngine = String(m.cloudEngine).slice(0, 20);
+          if (Array.isArray(m.cloudSkipped)) o.cloudSkipped = m.cloudSkipped.slice(0, 4).map((x) => String(x).slice(0, 220));
           if (m.cloudWanted) o.cloudWanted = String(m.cloudWanted).slice(0, 20);
           if (m.timeSensitive) o.timeSensitive = true;
           if (m.generatedImage) o.hadImage = true; // l'image reste sur l'appareil (trop lourde pour le cloud)
@@ -7608,6 +7614,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
           if (m.isError) msg.isError = true;
           if (m.webChecked) msg.webChecked = true;
           if (m.cloudEngine) msg.cloudEngine = str(m.cloudEngine, 20);
+          if (Array.isArray(m.cloudSkipped)) msg.cloudSkipped = m.cloudSkipped.slice(0, 4).map((x) => str(x, 220));
           if (m.cloudWanted) msg.cloudWanted = str(m.cloudWanted, 20);
           if (m.timeSensitive) msg.timeSensitive = true;
           if (Array.isArray(m.sources)) msg.sources = m.sources.filter((s) => /^https?:\/\//i.test(s?.uri || '')).map((s) => ({ uri: str(s.uri, 2000), title: str(s.title, 300) }));
@@ -8428,7 +8435,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
                     <span class="text-xs font-bold text-emerald-400 shrink-0">BOUA AI</span>
                     ${
                       m.engineUsed && ENGINE_META[m.engineUsed]
-                        ? `<span class="msg-engine-badge text-[10px] font-mono px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-amber-300 truncate" title="IA qui a répondu">${m.engineUsed === 'boua' && m.cloudEngine ? `${CLOUD_ENGINE_ICON[m.cloudEngine] || '⚡'} ${escapeHtml(m.cloudEngine)}${m.cloudWanted && m.cloudWanted !== m.cloudEngine ? ` <span title="L’IA choisie n’a pas pu répondre">(au lieu de ${escapeHtml(m.cloudWanted)})</span>` : ''}` : `${ENGINE_META[m.engineUsed].icon} ${ENGINE_META[m.engineUsed].short}`}${
+                        ? `<span class="msg-engine-badge text-[10px] font-mono px-2 py-0.5 rounded-md bg-zinc-950 border border-zinc-800 text-amber-300 truncate" title="IA qui a répondu">${m.engineUsed === 'boua' && m.cloudEngine ? `${CLOUD_ENGINE_ICON[m.cloudEngine] || '⚡'} ${escapeHtml(m.cloudEngine)}${m.cloudWanted && m.cloudWanted !== m.cloudEngine ? ` <span class="${m.cloudSkipped?.length ? 'underline decoration-dotted cursor-pointer' : ''}" title="${escapeHtml(m.cloudSkipped?.length ? 'Raison : ' + m.cloudSkipped.join(' • ') : 'L’IA choisie n’a pas pu répondre')}" ${m.cloudSkipped?.length ? `data-skip-reason="${escapeHtml('Pourquoi : ' + m.cloudSkipped.join(' • '))}"` : ''}>(au lieu de ${escapeHtml(m.cloudWanted)}) ${m.cloudSkipped?.length ? 'ⓘ' : ''}</span>` : ''}` : `${ENGINE_META[m.engineUsed].icon} ${ENGINE_META[m.engineUsed].short}`}${
                             m.fallbackFrom && ENGINE_META[m.fallbackFrom]
                               ? ` (↻ ${ENGINE_META[m.fallbackFrom].short})`
                               : ''
@@ -9042,6 +9049,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         msg.webChecked = Boolean(result.webChecked);
         if (result.incomplete) msg.incomplete = true;
         if (result.cloudEngine) msg.cloudEngine = result.cloudEngine;
+        if (result.skipped?.length) msg.cloudSkipped = result.skipped.map((x) => String(x).slice(0, 220));
         if (result.engineUsed === 'boua' && state.cloudEngine && state.cloudEngine !== 'auto') msg.cloudWanted = CLOUD_ENGINE_NAME[state.cloudEngine];
         msg.timeSensitive = Boolean(state.turnContext?.mustSearch);
         if (state.turnContext?.knowledgeSources?.length) msg.kbSources = state.turnContext.knowledgeSources;
