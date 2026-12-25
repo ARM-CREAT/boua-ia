@@ -4427,6 +4427,14 @@ contenu complet du document
         const t = e.target.closest('[data-es-test]');
         if (t) loadEngineSettings(t.getAttribute('data-es-test'));
         if (e.target.closest('[data-es-refresh]')) loadEngineSettings();
+        if (e.target.closest('[data-es-account]')) { m.classList.remove('open'); document.getElementById('btn-open-account').click(); }
+        const v = e.target.closest('[data-es-verify]');
+        if (v && cloud.user) {
+          v.disabled = true;
+          cloud.user.sendEmailVerification()
+            .then(() => { v.textContent = '✅ Lien envoyé'; showToast('E-mail envoyé. Regardez aussi dans les spams.', 'success'); })
+            .catch((err) => { v.disabled = false; showToast(authErrorFr(err), 'error'); });
+        }
         handlePluginsClick(e);
       });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') m.classList.remove('open'); });
@@ -4449,6 +4457,20 @@ contenu complet du document
       if (d.invite) return '<div class="es-note" id="es-spend" style="margin-bottom:10px">🔒 Sans compte, Gemini répond à vos questions. Créez un compte gratuit pour utiliser aussi Claude, ChatGPT et DeepSeek.</div>';
       return '';
     }
+    // Compte : visible dans ⚙️ Paramètres (le bouton du menu reste masqué).
+    function accountHtml() {
+      const u = cloud.user;
+      const real = u && !u.isAnonymous;
+      const toVerify = real && u.emailVerified === false;
+      const info = !real ? 'Vous n’êtes pas connecté.' : `Connecté avec : <b>${escapeHtml(u.email || u.displayName || 'compte BOUA')}</b>${toVerify ? '<br>⚠️ Adresse e-mail non vérifiée. Envoyez le lien, ouvrez l’e-mail, cliquez dessus, puis appuyez sur « Actualiser ».' : u.email ? '<br>✅ Adresse vérifiée' : ''}`;
+      return `<div class="es-row" id="es-account"><div class="es-name">👤 Mon compte</div><div class="es-info" style="overflow-wrap:anywhere">${info}</div><div class="es-acts">${toVerify ? '<button type="button" class="pri" data-es-verify>✉️ Envoyer le lien</button>' : ''}<button type="button" data-es-account>${real ? 'Gérer mon compte' : 'Se connecter'}</button></div></div>`;
+    }
+    // Après un clic sur le lien reçu par e-mail : relit le compte pour que le serveur voie l’adresse vérifiée.
+    async function refreshVerifiedAccount() {
+      const u = cloud.user;
+      if (!u || u.isAnonymous || u.emailVerified !== false || !u.reload) return;
+      try { await u.reload(); if (u.emailVerified) await u.getIdToken(true); } catch (e) { /* hors ligne : on garde l’état connu */ }
+    }
     async function loadEngineSettings(testEngine) {
       const list = document.getElementById('es-list');
       const foot = document.getElementById('es-foot');
@@ -4458,15 +4480,16 @@ contenu complet du document
         if (b) { b.disabled = true; b.textContent = 'Test en cours…'; }
       } else list.textContent = 'Chargement de l’état des moteurs…';
       let d;
+      await refreshVerifiedAccount();
       try {
         const res = await bouaCloudFetch(testEngine ? { mode: 'engines-status', test: testEngine } : { mode: 'engines-status' });
         d = await res.json();
         if (!Array.isArray(d.engines)) throw new Error('Serveur pas encore mis à jour (version 34 requise).');
       } catch (err) {
-        list.innerHTML = `<div class="es-note">⚠️ ${escapeHtml(err.message || 'Impossible de lire l’état des moteurs.')}</div>`;
+        list.innerHTML = accountHtml() + `<div class="es-note">⚠️ ${escapeHtml(err.message || 'Impossible de lire l’état des moteurs.')}</div>`;
         return;
       }
-      list.innerHTML = spendHtml(d) + d.engines.map((e) => {
+      list.innerHTML = accountHtml() + spendHtml(d) + d.engines.map((e) => {
         const info = ENGINE_INFO[e.id] || { icon: '🤖', nom: e.nom };
         const rank = (d.ordre || []).indexOf(e.id);
         const lines = [];
