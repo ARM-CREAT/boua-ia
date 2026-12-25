@@ -278,6 +278,8 @@ export function pickDeepSeekModel(ids, kind = 'flash') {
 // Demande de création de site / application / code (en plus du mode « Créateur Web & Android »)
 const CODE_TASK_RE = /\b(cr[ée]e[rz]?|g[ée]n[èe]re[rz]?|code[rz]?|programme[rz]?|d[ée]veloppe[rz]?|fais|faire|construi[st]|build|create|make|write)\b[^.?!\n]{0,60}\b(site|application|appli|app|page web|landing|html|css|javascript|typescript|kotlin|pwa|script|fonction|composant|api|jeu|formulaire|tableau de bord|dashboard)\b/i;
 
+const FILE_RE = /(\bexcel\b|\bxlsx?\b|\bcsv\b|\btableur|\bclasseur|\bdocx?\b|\bpptx?\b|powerpoint|fichier (word|pdf|excel|csv)|t[ée]l[ée]charge|hoja de c[áa]lculo|spreadsheet)/i;
+
 async function resolveOtherModel(engine, key, task = 'chat', tier = '') {
   // tier : 'opus' (choisi par l'utilisateur), 'sonnet' (Claude choisi explicitement), sinon automatique
   const kind = engine === 'claude' && tier ? tier : engine === 'claude' && task !== 'code' ? 'haiku' : 'sonnet';
@@ -370,6 +372,11 @@ export function claudeSupportsAdaptive(model) {
   return major > 4 || (major === 4 && minor >= 6);
 }
 
+/* Consommation annoncée par chaque fournisseur → format commun */
+export const claudeUsage = (u) => ({ input: u?.input_tokens, cacheRead: u?.cache_read_input_tokens, cacheWrite: u?.cache_creation_input_tokens, output: u?.output_tokens, searches: u?.server_tool_use?.web_search_requests });
+export const chatUsage = (u) => { const c = u?.prompt_cache_hit_tokens ?? u?.prompt_tokens_details?.cached_tokens ?? 0; return { input: (u?.prompt_tokens || 0) - c, cacheRead: c, output: u?.completion_tokens }; };
+export const geminiUsage = (u) => { const c = u?.cachedContentTokenCount || 0; return { input: (u?.promptTokenCount || 0) + (u?.toolUsePromptTokenCount || 0) - c, cacheRead: c, output: (u?.candidatesTokenCount || 0) + (u?.thoughtsTokenCount || 0) }; };
+
 /** Corps de requête Claude « complet » : réflexion, recherche web, exécution de code, PDF */
 export function claudeRequestBody(model, contents, system, opts = {}) {
   const full = opts.full || null;
@@ -379,17 +386,29 @@ export function claudeRequestBody(model, contents, system, opts = {}) {
   if (full?.code) tools.push({ type: 'code_execution_20250825', name: 'code_execution' });
   let sys = system || '';
   if (tools.length) {
-    sys += `\n\n[OUTILS DE CLAUDE]${full.webSearch ? '\n- Recherche web : utilise-la pour l’actualité, les prix, les lois, les chiffres récents ou tout ce qui a pu changer ; appuie-toi sur les sources trouvées.' : ''}${full.code ? '\n- Exécution de code : utilise-la pour les calculs exacts et l’analyse de données ; donne les résultats dans ta réponse (texte ou tableau Markdown), car les fichiers créés dans le bac à sable ne peuvent pas être transmis.' : ''}`;
+    sys += `\n\n[OUTILS DE CLAUDE]${full.webSearch ? '\n- Recherche web : utilise-la pour l’actualité, les prix, les lois, les chiffres récents ou tout ce qui a pu changer ; appuie-toi sur les sources trouvées.' : ''}${full.code ? '\n- Exécution de code : utilise-la pour les calculs exacts et l’analyse de données ; donne les résultats dans ta réponse (texte ou tableau Markdown).\n- Fichiers : si l’utilisateur veut un fichier (Excel, CSV, Word, PDF, PowerPoint, image de graphique), crée-le vraiment avec du code (openpyxl, python-docx, matplotlib…), puis copie-le dans le dossier $OUTPUT_DIR DANS LA MÊME commande bash qui le crée ou le vérifie (exemple : python3 /tmp/creer.py && cp /tmp/budget.xlsx "$OUTPUT_DIR/"). Donne-lui un nom clair sans accent. BOUA affiche alors un bouton « Télécharger » sous ta réponse : n’écris aucun lien ni chemin de fichier, dis simplement que le fichier est prêt et résume son contenu.' : ''}`;
   }
   const maxTokens = think ? Math.min(32000, Math.max(16000, Number(opts.maxTokens) || 16000)) : Math.min(32000, Number(opts.maxTokens) || 16000);
   const messages = toClaudeMessages(contents, opts.pdfs || []);
+  // 💶 Cache : la partie qui se répète (consignes + anciens messages) est relue à prix réduit.
+  // Ce qui change à chaque question (date, mémoire, extraits) va dans le dernier message pour ne pas casser le cache.
+  const cache = { cache_control: { type: 'ephemeral' } };
+  const lastMsg = messages[messages.length - 1];
+  if (opts.dynamic && lastMsg?.role === 'user') lastMsg.content.push({ type: 'text', text: `[CONTEXTE FOURNI PAR L’APPLICATION BOUA POUR CETTE RÉPONSE]\n${opts.dynamic}` });
+  else if (opts.dynamic) sys += `\n\n${opts.dynamic}`;
+  if (messages.length >= 3) {
+    const before = messages[messages.length - 2].content;
+    const b = before[before.length - 1];
+    if (b?.type === 'text' && b.text.trim()) before[before.length - 1] = { ...b, ...cache };
+  }
   if (opts.continuation?.length) messages.push({ role: 'assistant', content: opts.continuation });
   return {
     model,
-    system: sys || undefined,
+    system: sys.trim() ? [{ type: 'text', text: sys, ...cache }] : undefined,
     messages,
     max_tokens: maxTokens,
     stream: true,
+    ...(opts.container ? { container: opts.container } : {}),
     ...(think ? { thinking: { type: 'adaptive' } } : {}),
     ...(tools.length ? { tools } : {}),
   };
@@ -422,7 +441,7 @@ async function callOtherEngine(engine, key, model, contents, system, opts) {
     return await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, messages: toOpenAIMessages(contents, system, engine === 'openai'), stream: true, ...ds }),
+      body: JSON.stringify({ model, messages: toOpenAIMessages(contents, system, engine === 'openai'), stream: true, stream_options: { include_usage: true }, ...ds }),
       signal: ctrl.signal,
     });
   } catch (e) {
@@ -482,6 +501,8 @@ export async function streamOpenAIResponses(res, { send }) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
+  let usage = null;
+  let searches = 0;
   const said = new Set();
   const once = async (k, t) => { if (!said.has(k) && !gotText) { said.add(k); await progress(t); } };
   const handle = async (line) => {
@@ -493,6 +514,8 @@ export async function streamOpenAIResponses(res, { send }) {
     try { j = JSON.parse(d); } catch (e) { return; }
     const t = j.type || '';
     if (t === 'error' || t === 'response.failed') { error = j.message || j.error?.message || j.response?.error?.message || 'Erreur'; return; }
+    if (t === 'response.completed' || t === 'response.incomplete') { const u = j.response?.usage; const c = u?.input_tokens_details?.cached_tokens || 0; usage = { input: (u?.input_tokens || 0) - c, cacheRead: c, output: u?.output_tokens || 0 }; }
+    if (t === 'response.web_search_call.completed') searches++;
     if (t === 'response.output_text.delta' && j.delta) {
       gotText = true;
       await send(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: j.delta }] } }] })}\n\n`);
@@ -515,7 +538,7 @@ export async function streamOpenAIResponses(res, { send }) {
     }
   }
   if (buf) await handle(buf);
-  return { gotText, error };
+  return { gotText, error, usage: usage ? { ...usage, searches } : null };
 }
 
 /** Gemini choisi : les PDF d'origine sont lus directement (le texte extrait est retiré) */
@@ -541,6 +564,9 @@ export async function streamClaude(res, { send, again }) {
   let error = '';
   let r = res;
   let continuation = [];
+  let container = '';
+  const usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, searches: 0 };
+  const files = [];
   const progress = (t) => send(`data: ${JSON.stringify({ boua: { progress: t, raw: true } })}\n\n`);
   const addSources = async (list, query) => {
     const chunks = [];
@@ -555,6 +581,8 @@ export async function streamClaude(res, { send, again }) {
   for (let round = 0; round < 4; round++) {
     const blocks = [];
     let paused = false;
+    let seen = {}; // consommation de ce tour (Anthropic envoie des totaux cumulés)
+    const see = (u) => { for (const [k, v] of Object.entries(claudeUsage(u))) if (Number(v) > (seen[k] || 0)) seen[k] = Number(v); };
     const reader = r.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
@@ -566,6 +594,8 @@ export async function streamClaude(res, { send, again }) {
       let j;
       try { j = JSON.parse(d); } catch (e) { return; }
       if (j?.type === 'error' || j?.error) { error = j.error?.message || 'Erreur'; return; }
+      if (j.type === 'message_start') { see(j.message?.usage); container = j.message?.container?.id || container; return; }
+      if (j.type === 'message_delta') { see(j.usage); container = j.delta?.container?.id || container; }
       if (j.type === 'content_block_start') {
         const b = JSON.parse(JSON.stringify(j.content_block || {}));
         if (b.type === 'server_tool_use') b._json = '';
@@ -573,6 +603,7 @@ export async function streamClaude(res, { send, again }) {
         if (b.type === 'thinking' && !gotText) await progress('💭 Claude réfléchit…');
         if (b.type === 'server_tool_use' && b.name !== 'web_search' && !gotText) await progress('⚙️ Claude exécute du code…');
         if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) await addSources(b.content);
+        if (b.type === 'bash_code_execution_tool_result' && Array.isArray(b.content?.content)) for (const f of b.content.content) if (/^file_[\w-]+$/.test(f?.file_id || '') && !files.includes(f.file_id)) files.push(f.file_id);
         return;
       }
       if (j.type === 'content_block_delta') {
@@ -618,14 +649,33 @@ export async function streamClaude(res, { send, again }) {
       }
     }
     if (buf) await handle(buf);
+    for (const k of Object.keys(usage)) usage[k] += seen[k] || 0;
     if (!paused || error || !again) break;
     // Longue tâche mise en pause par Anthropic : on renvoie le début de la réponse pour qu'il continue
     continuation = continuation.concat(blocks.filter(Boolean).map((b) => { const c = { ...b }; delete c._json; return c; }));
-    const next = await again(continuation);
+    const next = await again(continuation, container);
     if (!next.ok) { error = `Suite interrompue (HTTP ${next.status})`; break; }
     r = next;
   }
-  return { gotText, error };
+  return { gotText, error, usage, files };
+}
+
+/** 📎 Fichiers créés par Claude → boutons « Télécharger » : jeton chiffré, valable 30 jours, lié au compte */
+async function claudeFileCards(ids, key, user) {
+  const out = [];
+  for (const id of ids.slice(-6)) {
+    try {
+      const r = await timedFetch(`https://api.anthropic.com/v1/files/${id}`, 10000, { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
+      if (!r.ok) continue;
+      const f = await r.json();
+      const name = (String(f.filename || 'fichier').split(/[\\/]/).pop().replace(/[<>:"|?*\x00-\x1f]/g, '').trim() || 'fichier').slice(0, 100);
+      const card = { name, size: Number(f.size_bytes) || 0, mime: String(f.mime_type || 'application/octet-stream').slice(0, 100), token: await sealPlugin({ p: 'claude-file', id, u: user.sub, exp: Date.now() + 30 * 86400000 }) };
+      const same = out.findIndex((x) => x.name === name); // nouvelle version du même fichier : on garde la dernière
+      if (same >= 0) out.splice(same, 1);
+      out.push(card);
+    } catch (e) {}
+  }
+  return out;
 }
 
 /* ---------------- Recherche web propre à BOUA Cloud (Google Actualités, gratuit, sans clé) ---------------- */
@@ -1502,6 +1552,78 @@ async function fsQuery(collection, field, op, value, limit = 50) {
   return (rows || []).filter((r) => r.document).map((r) => fsRead(r.document));
 }
 
+/* ---------------- 💶 Suivi du crédit : coût estimé de chaque réponse, limites par jour, compteur ---------------- */
+/** Prix publics en dollars par million de tokens [entrée, sortie, entrée en cache] — vérifiés le 25/12/2026 */
+export function modelPrice(engine, model, promptTokens = 0, now = Date.now()) {
+  const m = String(model || '').toLowerCase();
+  if (engine === 'claude') {
+    const v = m.match(/(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?/);
+    const major = Number(v?.[2] || 5), minor = Number(v?.[3] || 0);
+    if (/haiku/.test(m)) return major < 5 ? [1, 5, 0.1] : promptTokens > 100000 ? [0.5, 2.5, 0.05] : [0.1, 0.5, 0.01];
+    if (/opus/.test(m)) return major > 5 || (major === 5 && minor >= 5) ? [4, 20, 0.2] : [5, 25, 0.5];
+    return major < 5 ? [3, 15, 0.3] : [2, 10, 0.1];
+  }
+  if (engine === 'openai') return /-pro/.test(m) ? [30, 180, 30] : /mini/.test(m) ? [0.75, 4.5, 0.075] : [5, 30, 0.5];
+  if (engine === 'deepseek') {
+    const d = new Date(now), h = d.getUTCHours();
+    const peak = d.getUTCDay() % 6 !== 0 && ((h >= 1 && h < 4) || (h >= 6 && h < 10)) ? 2 : 1; // heures pleines : prix doublé
+    return (/pro/.test(m) ? [0.66, 1.98, 0.022] : [0.15, 0.6, 0.003]).map((x) => x * peak);
+  }
+  if (/-pro/.test(m)) return promptTokens > 200000 ? [4, 18, 0.4] : [2, 12, 0.2];
+  if (/lite/.test(m)) return [0.3, 2.5, 0.03];
+  return now < Date.UTC(2027, 0, 1) ? [0.75, 3.75, 0.075] : [1.5, 7.5, 0.15]; // Gemini Flash : tarif de lancement jusqu'au 31/12/2026
+}
+/** u : { input (hors cache), cacheRead, cacheWrite, output, searches, images } → dollars */
+export function usageCost(engine, model, u, now = Date.now()) {
+  const n = (x) => Math.max(0, Number(x) || 0);
+  const [pi, po, pc] = modelPrice(engine, model, n(u.input) + n(u.cacheRead) + n(u.cacheWrite), now);
+  const search = engine === 'claude' || engine === 'openai' ? 0.01 : 0;
+  return (n(u.input) * pi + n(u.cacheWrite) * pi * 1.25 + n(u.cacheRead) * pc + n(u.output) * po) / 1e6 + n(u.searches) * search + n(u.images) * 0.067;
+}
+const spendDay = (ms = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: AUTO_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+const DAILY_LIMIT = () => { const v = Number(env('BOUA_DAILY_LIMIT_USD')); return env('BOUA_DAILY_LIMIT_USD') && v >= 0 ? v : 0.25; }; // par compte et par jour
+const DAILY_TOTAL = () => { const v = Number(env('BOUA_DAILY_TOTAL_USD')); return env('BOUA_DAILY_TOTAL_USD') && v >= 0 ? v : 2; }; // tous les comptes visiteurs ensemble
+// Propriétaire reconnu par l'empreinte SHA-256 de son e-mail (aucune adresse dans le code) ou par BOUA_ADMIN_EMAILS
+const OWNER_HASH = 'c8a1b313a84ac86fda212100a5afe3bb614bf8a6650b4e9329bcf88d8947de3a';
+async function isOwner(user) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  if (!email || user.email_verified !== true) return false;
+  const admins = env('BOUA_ADMIN_EMAILS').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (admins.length) return admins.includes(email);
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('boua|' + email)));
+  return [...h].map((b) => b.toString(16).padStart(2, '0')).join('') === OWNER_HASH;
+}
+async function readSpend(id) {
+  try { return fsRead(await fsCall(`/bouaUsage/${id}`)); } catch (e) { if (e.status === 404) return {}; throw e; }
+}
+/** Ajoute un coût aux compteurs du jour, du mois et du compte (additions atomiques côté Firestore) */
+async function recordSpend(engine, cost, user, owner) {
+  if (!autoReady() || !(cost > 0)) return;
+  const day = spendDay();
+  const inc = (fieldPath, v) => ({ fieldPath, increment: { doubleValue: v } });
+  const w = (id, ups) => ({ update: { name: `projects/${serviceAccount().project}/databases/(default)/documents/bouaUsage/${id}`, fields: {} }, updateMask: { fieldPaths: [] }, updateTransforms: ups });
+  const visitor = user && !owner && engine !== 'gemini';
+  const ups = [inc(engine, cost), ...(visitor ? [inc('visiteurs', cost)] : [])];
+  const writes = [w(`jour_${day}`, ups), w(`mois_${day.slice(0, 7)}`, ups)];
+  if (visitor) writes.push(w(`compte_${day}_${user.sub}`, [inc('total', cost)]));
+  try { await fsCall(':commit', { method: 'POST', body: { writes } }); } catch (e) { logEvent('depenses', String(e.message || e).slice(0, 140)); }
+}
+/** Les IA payantes sont-elles permises pour ce compte aujourd'hui ? Renvoie '' (oui) ou la raison du refus */
+async function paidBlocked(user) {
+  const usd = (x) => `${x.toFixed(2).replace('.', ',')} $`;
+  if (!autoReady()) return '';
+  try {
+    const day = spendDay();
+    const [mine, all] = await Promise.all([readSpend(`compte_${day}_${user.sub}`), readSpend(`jour_${day}`)]);
+    if ((mine.total || 0) >= DAILY_LIMIT()) return `limite du jour atteinte pour votre compte (${usd(DAILY_LIMIT())}), Gemini répond jusqu’à demain`;
+    if ((all.visiteurs || 0) >= DAILY_TOTAL()) return 'limite du jour atteinte pour l’ensemble des visiteurs, Gemini répond jusqu’à demain';
+    return '';
+  } catch (e) {
+    logEvent('limites', String(e.message || e).slice(0, 140));
+    return 'compteur de crédit momentanément indisponible';
+  }
+}
+
 /** Prochaine exécution (heure de Madrid) après « after » */
 function madridParts(ms) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: AUTO_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
@@ -1581,6 +1703,7 @@ async function generateAutoText(prompt, web) {
           const r = await timedFetch(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload) });
           if (!r.ok) continue;
           const j = await r.json();
+          await recordSpend('gemini', usageCost('gemini', m, geminiUsage(j.usageMetadata)));
           const cand = j.candidates?.[0] || {};
           const txt = (cand.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('').trim();
           if (!txt) continue;
@@ -1606,12 +1729,14 @@ async function generateAutoText(prompt, web) {
         const r = await timedFetch('https://api.anthropic.com/v1/messages', 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': ok.claude, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model, system, max_tokens: 4096, messages: [{ role: 'user', content: user }] }) });
         if (!r.ok) continue;
         const j = await r.json();
+        await recordSpend('claude', usageCost('claude', model, claudeUsage(j.usage)));
         const txt = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
         if (txt) return { text: txt, engine: 'Claude', sources };
       } else {
         const r = await timedFetch(engine === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions', 60000, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ok[engine]}` }, body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
         if (!r.ok) continue;
         const j = await r.json();
+        await recordSpend(engine, usageCost(engine, model, chatUsage(j.usage)));
         const txt = String(j.choices?.[0]?.message?.content || '').trim();
         if (txt) return { text: txt, engine: ENGINE_LABELS[engine], sources };
       }
@@ -2178,7 +2303,7 @@ export default async function handler(req, ctx) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 53, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 54, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -2227,12 +2352,21 @@ export default async function handler(req, ctx) {
   if (body.mode === 'plugin-connect' || body.mode === 'plugin-action' || body.mode === 'plugin-oauth-start') return handlePluginMode(body, user, isGuest, origin, req);
   if (typeof body.mode === 'string' && body.mode.startsWith('auto-')) return handleAutoMode(body, user, isGuest, origin);
 
+  /* ---------- 📎 Télécharger un fichier créé par Claude ---------- */
+  if (body.mode === 'claude-file') {
+    const st = await openPlugin(String(body.token || ''));
+    if (!st || st.p !== 'claude-file' || st.u !== user.sub || !/^file_[\w-]+$/.test(st.id || '')) return jsonError(403, 'Ce fichier appartient à un autre compte.', origin);
+    if (st.exp < Date.now()) return jsonError(410, 'Ce lien a expiré : demandez à Claude de recréer le fichier.', origin);
+    if (!otherKeys.claude) return jsonError(503, 'Claude n’est pas configuré.', origin);
+    const r = await timedFetch(`https://api.anthropic.com/v1/files/${st.id}/content`, 20000, { headers: { 'x-api-key': otherKeys.claude, 'anthropic-version': '2023-06-01' } });
+    if (!r.ok) return jsonError(r.status === 404 ? 404 : 502, r.status === 404 ? 'Fichier introuvable : demandez à Claude de le recréer.' : 'Téléchargement impossible pour le moment. Réessayez.', origin);
+    return new Response(r.body, { headers: { ...corsHeaders(origin), 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  }
+
   /* ---------- Paramètres : état des moteurs IA (aucune clé n'est jamais renvoyée) ---------- */
   if (body.mode === 'engines-status') {
     const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(origin) } });
-    const admins = env('BOUA_ADMIN_EMAILS').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-    const email = String(user.email || '').toLowerCase();
-    const isAdmin = Boolean(email && user.email_verified !== false && admins.includes(email));
+    const isAdmin = await isOwner(user);
     const now = Date.now();
     const mk = (id, configured, extra = {}) => ({ id, nom: ENGINE_LABELS[id], configure: configured, sansCredit: engineDead(id), ...extra });
     const engines = [
@@ -2241,8 +2375,20 @@ export default async function handler(req, ctx) {
       mk('openai', Boolean(otherKeys.openai)),
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
-    const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 53, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    let order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
+    if (!isGuest && otherKeys.claude && (env('BOUA_AUTO_ENGINE') || 'haiku').toLowerCase() === 'haiku') order = ['claude', ...order.filter((x) => x !== 'claude')];
+    const out = { version: 54, isAdmin, adminConfigure: true, invite: isGuest, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    // 💶 Dépenses : tout pour le propriétaire, seulement les siennes pour les autres comptes
+    if (!isGuest && autoReady()) {
+      try {
+        const day = spendDay();
+        const pick = (d) => Object.fromEntries(['claude', 'openai', 'deepseek', 'gemini', 'visiteurs'].map((k) => [k, Number(d[k]) || 0]));
+        if (isAdmin) {
+          const [j, m] = await Promise.all([readSpend(`jour_${day}`), readSpend(`mois_${day.slice(0, 7)}`)]);
+          out.depenses = { jour: pick(j), mois: pick(m), limiteCompte: DAILY_LIMIT(), limiteVisiteurs: DAILY_TOTAL() };
+        } else out.maConso = { jour: Number((await readSpend(`compte_${day}_${user.sub}`)).total) || 0, limite: DAILY_LIMIT() };
+      } catch (e) { out.depensesErreur = 'Compteur momentanément indisponible.'; }
+    }
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -2333,6 +2479,7 @@ export default async function handler(req, ctx) {
     };
 
     if (body.mode === 'video-start') {
+      if (isGuest) return jsonError(403, 'Créez un compte gratuit pour utiliser la vidéo réaliste.', origin);
       const prompt = String(body.prompt || '').trim().slice(0, 1500);
       if (!prompt) return jsonError(400, 'Description de la vidéo manquante.', origin);
       const vids = (await resolveModels(apiKey)).video || [];
@@ -2387,7 +2534,11 @@ export default async function handler(req, ctx) {
   const pdfDocs = sanitizePdfs(body.pdfs); // PDF lus directement par Claude
   const plain = Boolean(body.noSearch); // ex. scénario de vidéo : aucune recherche web / temps réel
   const speed = body.speed === 'fast' ? 'fast' : 'quality';
-  const system = typeof body.systemInstruction === 'string' ? body.systemInstruction.slice(0, 60000) : '';
+  let system = typeof body.systemInstruction === 'string' ? body.systemInstruction.slice(0, 60000) : '';
+  // Partie qui change à chaque question (date, mémoire, extraits de documents) : séparée pour le cache de Claude
+  const dynamic = typeof body.systemDynamic === 'string' ? body.systemDynamic.slice(0, 60000) : '';
+  const systemFixed = system;
+  if (dynamic) system = `${system}\n\n${dynamic}`;
   const temperature = Math.min(1.2, Math.max(0, Number(body.temperature) || 0.5));
 
   // 3. Appel Gemini : pour chaque clé, essaie les modèles dans l'ordre jusqu'à obtenir une réponse
@@ -2506,6 +2657,13 @@ export default async function handler(req, ctx) {
     openai: ['openai', 'full'], 'openai-pro': ['openai', 'pro'], 'openai-mini': ['openai', 'mini'],
     deepseek: ['deepseek', 'pro'], 'deepseek-pro': ['deepseek', 'pro'], 'deepseek-flash': ['deepseek', 'flash'],
   };
+  // Invités sans compte : Gemini Flash seulement (les IA payantes sont réservées aux comptes connectés)
+  let guestNote = '';
+  if (isGuest && VARIANTS[wanted] && !(VARIANTS[wanted][0] === 'gemini' && VARIANTS[wanted][1] === 'flash')) {
+    guestNote = `${{ gemini: 'Gemini Pro', claude: 'Claude', openai: 'ChatGPT', deepseek: 'DeepSeek' }[VARIANTS[wanted][0]]} → réservé aux comptes connectés : créez un compte gratuit`;
+    if (body.engineOnly) return jsonError(403, guestNote, origin);
+    wanted = 'auto';
+  }
   const variant = VARIANTS[wanted]?.[1] || '';
   if (VARIANTS[wanted]) wanted = VARIANTS[wanted][0];
   const claudeTier = wanted === 'claude' ? variant : '';
@@ -2518,7 +2676,9 @@ export default async function handler(req, ctx) {
   // SITES / APPLICATIONS / CODE : Claude Sonnet passe en premier (meilleur en code), Gemini reste en secours.
   // Désactivable avec BOUA_CODE_ENGINE=gemini (ou un autre moteur).
   const codeEngine = (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase().replace('chatgpt', 'openai');
-  const codeTask = !isImage && (body.task === 'code' || CODE_TASK_RE.test(rawUserText));
+  // Fichier demandé (Excel, Word, CSV…) : Claude le crée vraiment avec du code
+  const fileTask = !isImage && body.task !== 'code' && FILE_RE.test(rawUserText) && !/\b(site|application|appli|page web|html|javascript|kotlin|pwa)\b/i.test(rawUserText);
+  const codeTask = !isImage && !fileTask && (body.task === 'code' || CODE_TASK_RE.test(rawUserText));
   if (codeTask && wanted === 'auto' && !body.engineOnly && configured[codeEngine] && !engineDead(codeEngine) && order.includes(codeEngine)) {
     order = [codeEngine, ...order.filter((e) => e !== codeEngine)];
   }
@@ -2527,6 +2687,7 @@ export default async function handler(req, ctx) {
   const autoHaiku = wanted === 'auto' && !isImage && !codeTask && !body.engineOnly && !isGuest && configured.claude && !engineDead('claude') && (env('BOUA_AUTO_ENGINE') || 'haiku').toLowerCase() === 'haiku';
   if (autoHaiku) order = ['claude', ...order.filter((e) => e !== 'claude')];
   if (isImage) order = body.fast ? [] : order.filter((e) => e === 'gemini'); // images : Gemini puis service gratuit
+  if (isGuest && !isImage) order = order.filter((e) => e === 'gemini');
   if (!order.length && !isImage) return jsonError(503, `Moteur ${ENGINE_LABELS[wanted] || wanted} non configuré sur le serveur.`, origin);
 
   let candidates = [];
@@ -2573,6 +2734,15 @@ export default async function handler(req, ctx) {
     await send(': ouverture BOUA Cloud\n\n');
     const tried = [];
     let lastMsg = 'Aucun moteur n’a répondu.';
+    if (guestNote) tried.push(guestNote);
+    // 💶 Dépense de chaque réponse, enregistrée sans ralentir l'affichage
+    const owner = await isOwner(user);
+    const spend = (engine, model, u) => {
+      if (!u) return;
+      const job = recordSpend(engine, usageCost(engine, model, u), user, owner);
+      if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job); else spendJobs.push(job);
+    };
+    const spendJobs = [];
     const sendMeta = (engine, model, webUsed) =>
       send(
         `data: ${JSON.stringify({
@@ -2686,6 +2856,7 @@ export default async function handler(req, ctx) {
         let sofar = '';
         let finished = false; // finishReason reçu (sinon : flux interrompu)
         let streamErr = '';
+        let gemMeta = null;
         let lastFinish = '';
         let block = '';
         const pending = [];
@@ -2704,6 +2875,7 @@ export default async function handler(req, ctx) {
             streamErr = `${j.error.code || ''} ${j.error.status || ''} ${String(j.error.message || '').slice(0, 80)}`.trim();
             return;
           }
+          if (j?.usageMetadata) gemMeta = j.usageMetadata;
           const cand = j?.candidates?.[0];
           if (cand?.finishReason) lastFinish = cand.finishReason;
           const hasText = (cand?.content?.parts || []).some((p) => p.text && !p.thought && p.text.trim());
@@ -2757,6 +2929,7 @@ export default async function handler(req, ctx) {
           broken = true;
         }
         if (buf) await handle(buf);
+        if (gemMeta) spend('gemini', m, geminiUsage(gemMeta));
         if (midBlock && gotText) return { cut: midBlock, sofar };
         // Pas de « finishReason » : soit une vraie coupure, soit un modèle qui ne l'envoie pas.
         // On regarde la fin du texte : une réponse terminée finit par </suggestions> ou par une phrase complète.
@@ -2836,6 +3009,15 @@ export default async function handler(req, ctx) {
       const useGoogle = (wantWeb || newsy || figureQ || (gemFull && speed === 'quality')) && !realtimeHit && (webResults.length < 3 || figureQ || gemFull);
       if (!isImage) logEvent('preparation', `actualites=${webResults.length} tempsreel=${realtimeHit} google=${useGoogle} ${Date.now() - startedAt} ms`);
       const triedGem = new Set();
+      // Limite de crédit du jour : au-delà, seul Gemini répond (le propriétaire n'est pas limité)
+      if (!owner && !isImage && order.some((e) => e !== 'gemini')) {
+        const why = await paidBlocked(user);
+        if (why) {
+          tried.push(`IA payantes → ${why}`);
+          order = order.filter((e) => e === 'gemini');
+          if (!order.length) lastMsg = why;
+        }
+      }
       for (const engine of order) {
         /* ---------- Gemini : clés × modèles ---------- */
         if (engine === 'gemini' || engine === 'gemini-retry') {
@@ -2872,6 +3054,7 @@ export default async function handler(req, ctx) {
                   }
                 }
                 if (r.ok && isImage) {
+                  spend('gemini', m, { images: 1 });
                   res = r;
                   model = m;
                   break outer;
@@ -2969,7 +3152,7 @@ export default async function handler(req, ctx) {
           // IA choisie par l'utilisateur : toutes ses fonctions
           //  Claude / ChatGPT : réflexion, recherche web, exécution de code, PDF · DeepSeek : réflexion (modèle « pro »)
           // (DeepSeek Flash reste en mode rapide, sans réflexion)
-          const haikuTools = { webSearch: !realtimeHit && (wantWeb || newsy || FIGURE_RE.test(qText0)), code: speed === 'quality' };
+          const haikuTools = { webSearch: !realtimeHit && (wantWeb || newsy || FIGURE_RE.test(qText0)), code: speed === 'quality' || fileTask };
           const fullClaude = autoHaiku && engine === 'claude' ? (!plain && env('CLAUDE_TOOLS') !== '0' && (haikuTools.webSearch || haikuTools.code) ? haikuTools : null) : tier && fullFor(engine) && !(engine === 'deepseek' && tier !== 'pro') ? (engine === 'deepseek' ? { thinking: true } : { thinking: true, webSearch: true, code: true }) : null;
           claudeOpts = {
             maxTokens: engine === 'claude' && !codeTask && !fullClaude ? Math.min(Number(body.maxTokens) || 8192, 8192) : body.maxTokens,
@@ -2977,14 +3160,16 @@ export default async function handler(req, ctx) {
             full: fullClaude,
             pdfs: engine === 'claude' || (engine === 'openai' && fullClaude) ? pdfDocs : [],
           };
-          let r = await callOtherEngine(engine, key, model, contents, system, claudeOpts);
+          const sys = engine === 'claude' ? systemFixed : system;
+          if (engine === 'claude') claudeOpts.dynamic = dynamic;
+          let r = await callOtherEngine(engine, key, model, contents, sys, claudeOpts);
           if (r.status === 400 && fullClaude) {
             // Outil ou réflexion non disponibles sur ce compte / ce modèle : on réessaie en mode simple
             const why400 = (await readErr(r)) || '';
             if (!/credit|balance/i.test(why400)) {
               logEvent('outils-refuses', `${ENGINE_LABELS[engine]} : mode complet refusé (${why400.slice(0, 120)}) → mode simple`);
               claudeOpts = { ...claudeOpts, full: null, pdfs: engine === 'claude' ? claudeOpts.pdfs : [], plainDeepSeek: engine === 'deepseek' };
-              r = await callOtherEngine(engine, key, model, contents, system, claudeOpts);
+              r = await callOtherEngine(engine, key, model, contents, sys, claudeOpts);
             } else r = new Response(JSON.stringify({ error: { message: why400 } }), { status: 400 });
           }
           if (!r.ok) {
@@ -3004,6 +3189,7 @@ export default async function handler(req, ctx) {
           await sendMeta(engine, model, false);
           if (engine === 'openai' && claudeOpts.full) {
             const out = await streamOpenAIResponses(r, { send });
+            spend(engine, model, out.usage);
             if (out.error) lastMsg = out.error;
             if (out.gotText) return;
             tried.push(`${ENGINE_LABELS[engine]} ${model} → ${out.error ? out.error.slice(0, 80) : 'réponse vide'}`);
@@ -3012,8 +3198,16 @@ export default async function handler(req, ctx) {
           if (engine === 'claude') {
             const out = await streamClaude(r, {
               send,
-              again: (continuation) => callOtherEngine('claude', key, model, contents, system, { ...claudeOpts, continuation }),
+              again: (continuation, container) => callOtherEngine('claude', key, model, contents, sys, { ...claudeOpts, continuation, container }),
             });
+            spend(engine, model, out.usage);
+            if (out.files.length) {
+              const cards = await claudeFileCards(out.files, key, user);
+              if (cards.length) {
+                if (!out.gotText) { out.gotText = true; await send(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Votre fichier est prêt.' }] } }] })}\n\n`); }
+                await send(`data: ${JSON.stringify({ boua: { files: cards } })}\n\n`);
+              }
+            }
             if (out.error) lastMsg = out.error;
             if (out.gotText) return;
             tried.push(`${ENGINE_LABELS[engine]} ${model} → ${out.error ? out.error.slice(0, 80) : 'réponse vide'}`);
@@ -3025,6 +3219,7 @@ export default async function handler(req, ctx) {
           let buf = '';
           let gotText = false;
           let thinkingShown = false;
+          let chatU = null;
           const handle = async (line) => {
             const l = line.replace(/\r$/, '');
             if (!l.startsWith('data:')) return;
@@ -3036,6 +3231,7 @@ export default async function handler(req, ctx) {
                 lastMsg = j.error?.message || 'Erreur';
                 return;
               }
+              if (j?.usage) chatU = j.usage;
               if (engine === 'deepseek' && !gotText && !thinkingShown && j?.choices?.[0]?.delta?.reasoning_content) {
                 thinkingShown = true; // DeepSeek réfléchit avant de répondre
                 await send(`data: ${JSON.stringify({ boua: { progress: '💭 DeepSeek réfléchit…', raw: true } })}\n\n`);
@@ -3058,6 +3254,7 @@ export default async function handler(req, ctx) {
             }
           }
           if (buf) await handle(buf);
+          if (chatU) spend(engine, model, chatUsage(chatU));
           if (gotText) return;
           tried.push(`${ENGINE_LABELS[engine]} ${model} → réponse vide`);
         } catch (e) {
@@ -3125,6 +3322,7 @@ export default async function handler(req, ctx) {
     } catch (e) {
       await send(`data: ${JSON.stringify({ error: { message: e.message || 'Erreur BOUA Cloud' } })}\n\n`);
     } finally {
+      await Promise.allSettled(spendJobs);
       clearInterval(ping);
       writer.close().catch(() => {});
     }
