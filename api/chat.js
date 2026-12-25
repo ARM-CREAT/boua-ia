@@ -2281,8 +2281,10 @@ export default async function handler(req, ctx) {
     if (gu.searchParams.has('state') && (gu.searchParams.has('code') || gu.searchParams.has('error'))) return oauthCallback(req);
     // ⚙️ Automatisations : déclenchement programmé (GitHub Actions / Vercel Cron)
     if (gu.searchParams.has('cron')) {
-      const secret = env('CRON_SECRET');
-      if (!secret || (req.headers.get('authorization') || '') !== `Bearer ${secret}`) return new Response('Non autorisé', { status: 401 });
+      // Espaces et ligne vide autour du code ignorés (copier-coller) ; le code lui-même doit rester identique
+      const secret = env('CRON_SECRET').trim();
+      const sent = (req.headers.get('authorization') || '').replace(/^\s*Bearer\s+/i, '').trim();
+      if (!secret || sent !== secret) return new Response('Non autorisé', { status: 401 });
       // &bg=1 (cron-job.org coupe après 30 s) : on répond tout de suite et les tâches continuent en arrière-plan
       if (gu.searchParams.has('bg') && typeof ctx?.waitUntil === 'function') {
         ctx.waitUntil(runDueAutomations().catch((e) => { logEvent('automatisations', String(e?.message || e).slice(0, 160)); }));
