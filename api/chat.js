@@ -1788,6 +1788,7 @@ async function saveRun(doc, res) {
 }
 
 /** Tâches dues : appelé par GitHub Actions (toutes les heures) ou Vercel Cron (secours quotidien) */
+let lastWake = 0; // dernier réveil en arrière-plan (par instance)
 async function runDueAutomations() {
   if (!autoReady()) return { ok: false, error: 'FIREBASE_SERVICE_ACCOUNT manquant.' };
   const started = Date.now();
@@ -2284,10 +2285,16 @@ export default async function handler(req, ctx) {
       // Espaces et ligne vide autour du code ignorés (copier-coller) ; le code lui-même doit rester identique
       const secret = env('CRON_SECRET').trim();
       const sent = (req.headers.get('authorization') || '').replace(/^\s*Bearer\s+/i, '').trim();
-      if (!secret || sent !== secret) return new Response('Non autorisé', { status: 401 });
+      const bg = gu.searchParams.has('bg') && typeof ctx?.waitUntil === 'function';
+      const okCode = Boolean(secret) && sent === secret;
+      // Réveil en arrière-plan (&bg=1) accepté sans code : il ne lance QUE les tâches déjà à l'heure (verrou nextRun,
+      // jamais deux fois), ne renvoie aucune donnée, et au plus un réveil par minute et par instance.
+      if (!okCode && !bg) return new Response('Non autorisé', { status: 401 });
+      const wakeOk = okCode || Date.now() - lastWake > 60000;
+      if (bg && wakeOk) lastWake = Date.now();
       // &bg=1 (cron-job.org coupe après 30 s) : on répond tout de suite et les tâches continuent en arrière-plan
-      if (gu.searchParams.has('bg') && typeof ctx?.waitUntil === 'function') {
-        ctx.waitUntil(runDueAutomations().catch((e) => { logEvent('automatisations', String(e?.message || e).slice(0, 160)); }));
+      if (bg) {
+        if (wakeOk) ctx.waitUntil(runDueAutomations().catch((e) => { logEvent('automatisations', String(e?.message || e).slice(0, 160)); }));
         return new Response(JSON.stringify({ ok: true, demarre: true }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
       }
       const encoder = new TextEncoder();
