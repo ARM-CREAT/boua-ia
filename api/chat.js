@@ -2146,7 +2146,7 @@ function sanitizeContents(contents) {
 }
 
 /* ---------------- Gestionnaire principal ---------------- */
-export default async function handler(req) {
+export default async function handler(req, ctx) {
   const startedAt = Date.now();
   const origin = allowedOrigin(req);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -2158,6 +2158,11 @@ export default async function handler(req) {
     if (gu.searchParams.has('cron')) {
       const secret = env('CRON_SECRET');
       if (!secret || (req.headers.get('authorization') || '') !== `Bearer ${secret}`) return new Response('Non autorisé', { status: 401 });
+      // &bg=1 (cron-job.org coupe après 30 s) : on répond tout de suite et les tâches continuent en arrière-plan
+      if (gu.searchParams.has('bg') && typeof ctx?.waitUntil === 'function') {
+        ctx.waitUntil(runDueAutomations().catch((e) => { logEvent('automatisations', String(e?.message || e).slice(0, 160)); }));
+        return new Response(JSON.stringify({ ok: true, demarre: true }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+      }
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
         async start(controller) {
@@ -2173,7 +2178,7 @@ export default async function handler(req) {
     const m = keys.length ? await resolveModels(keys[0]) : { text: [], image: [] };
     const ok = engineKeys();
     const moteurs = { gemini: keys.length > 0, chatgpt: Boolean(ok.openai), claude: Boolean(ok.claude), deepseek: Boolean(ok.deepseek) };
-    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 52, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
+    return new Response(JSON.stringify({ service: 'BOUA Cloud', version: 53, moteurs, clesConfigurees: keys.length, modelesTexte: m.text.slice(0, 8), modelesImage: m.image.slice(0, 3), modelesVideo: (m.video || []).slice(0, 3), modelesEcartes: [...badModels.entries()].filter(([, t]) => t > Date.now()).map(([n]) => n), moteursSansCredit: [...deadEngines.entries()].filter(([, t]) => t > Date.now()).map(([e]) => e), gmailConfigure: googleOAuthReady(), youtubeConfigure: googleOAuthReady(), facebookConfigure: facebookReady(), instagramDemande: fbWantsInstagram(), automatisationsConfigurees: autoReady(), cronConfigure: Boolean(env('CRON_SECRET')), derniersEvenements: EVENTS.slice(-15) }, null, 2), {
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }
@@ -2237,7 +2242,7 @@ export default async function handler(req) {
       mk('deepseek', Boolean(otherKeys.deepseek)),
     ];
     const order = (env('BOUA_ENGINE_ORDER') || 'gemini,claude,openai,deepseek').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ENGINE_LABELS[x]);
-    const out = { version: 52, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
+    const out = { version: 53, isAdmin, adminConfigure: admins.length > 0, ordre: order, moteurCode: (env('BOUA_CODE_ENGINE') || 'claude').toLowerCase(), engines };
     if (!isAdmin) return json(out);
     // Administrateur : solde DeepSeek (seul fournisseur qui l'expose) + test réel des moteurs si demandé
     const errMsg = async (r) => { try { const j = await r.json(); return String(j?.error?.message || j?.message || j?.error || '').slice(0, 160); } catch (e) { return ''; } };
@@ -2517,6 +2522,10 @@ export default async function handler(req) {
   if (codeTask && wanted === 'auto' && !body.engineOnly && configured[codeEngine] && !engineDead(codeEngine) && order.includes(codeEngine)) {
     order = [codeEngine, ...order.filter((e) => e !== codeEngine)];
   }
+  // MODE AUTO : Claude Haiku répond en premier (rapide, économique), Gemini puis les autres en secours.
+  // Invités sans compte : Gemini, pour protéger le crédit. Désactivable avec BOUA_AUTO_ENGINE=gemini.
+  const autoHaiku = wanted === 'auto' && !isImage && !codeTask && !body.engineOnly && !isGuest && configured.claude && !engineDead('claude') && (env('BOUA_AUTO_ENGINE') || 'haiku').toLowerCase() === 'haiku';
+  if (autoHaiku) order = ['claude', ...order.filter((e) => e !== 'claude')];
   if (isImage) order = body.fast ? [] : order.filter((e) => e === 'gemini'); // images : Gemini puis service gratuit
   if (!order.length && !isImage) return jsonError(503, `Moteur ${ENGINE_LABELS[wanted] || wanted} non configuré sur le serveur.`, origin);
 
@@ -2955,15 +2964,16 @@ export default async function handler(req) {
           continue;
         }
         try {
-          const tier = engine === 'claude' ? claudeTier : wanted === engine ? variant : '';
+          const tier = engine === 'claude' ? (autoHaiku ? 'haiku' : claudeTier) : wanted === engine ? variant : '';
           model = await resolveOtherModel(engine, key, codeTask ? 'code' : 'chat', tier);
           // IA choisie par l'utilisateur : toutes ses fonctions
           //  Claude / ChatGPT : réflexion, recherche web, exécution de code, PDF · DeepSeek : réflexion (modèle « pro »)
           // (DeepSeek Flash reste en mode rapide, sans réflexion)
-          const fullClaude = tier && fullFor(engine) && !(engine === 'deepseek' && tier !== 'pro') ? (engine === 'deepseek' ? { thinking: true } : { thinking: true, webSearch: true, code: true }) : null;
+          const haikuTools = { webSearch: !realtimeHit && (wantWeb || newsy || FIGURE_RE.test(qText0)), code: speed === 'quality' };
+          const fullClaude = autoHaiku && engine === 'claude' ? (!plain && env('CLAUDE_TOOLS') !== '0' && (haikuTools.webSearch || haikuTools.code) ? haikuTools : null) : tier && fullFor(engine) && !(engine === 'deepseek' && tier !== 'pro') ? (engine === 'deepseek' ? { thinking: true } : { thinking: true, webSearch: true, code: true }) : null;
           claudeOpts = {
             maxTokens: engine === 'claude' && !codeTask && !fullClaude ? Math.min(Number(body.maxTokens) || 8192, 8192) : body.maxTokens,
-            timeoutMs: fullClaude ? 60000 : undefined, // modèles puissants et outils : plus de temps
+            timeoutMs: autoHaiku && engine === 'claude' ? 20000 : fullClaude ? 60000 : undefined, // modèles puissants et outils : plus de temps
             full: fullClaude,
             pdfs: engine === 'claude' || (engine === 'openai' && fullClaude) ? pdfDocs : [],
           };

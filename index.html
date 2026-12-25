@@ -623,7 +623,7 @@
 
                   <!-- Choix rapide du moteur IA (Gemini, Claude, ChatGPT, DeepSeek) -->
                   <select id="quick-engine" aria-label="Moteur IA" title="Choisir l’IA qui répond" class="shrink-0 bg-zinc-950 border border-amber-500/40 rounded-lg px-2 py-1 text-[11px] font-semibold text-amber-200 focus:outline-none max-w-[140px]">
-                    <option value="auto">🔀 IA : Auto</option>
+                    <option value="auto">⚡ Auto (Haiku)</option>
                     <optgroup label="Gemini (Google)">
                       <option value="gemini-pro">✨ Gemini Pro</option>
                       <option value="gemini">✨ Gemini Flash</option>
@@ -954,7 +954,7 @@
           <div>
             <label for="settings-cloud-engine" class="block font-semibold text-emerald-300 mb-1.5">Moteur utilisé par BOUA Cloud (clés du serveur)</label>
             <select id="settings-cloud-engine" class="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500">
-              <option value="auto">🔀 Automatique — Gemini (gratuit), puis Claude, ChatGPT, DeepSeek en secours</option>
+              <option value="auto">⚡ Automatique — Claude Haiku (rapide, économique), puis Gemini et les autres en secours</option>
               <option value="gemini-pro">✨ Gemini Pro — le plus puissant de Google</option>
               <option value="gemini">✨ Gemini Flash en priorité</option>
               <option value="opus">💎 Claude Opus — le plus puissant (plus cher)</option>
@@ -4334,7 +4334,7 @@ contenu complet du document
     /** Contenu au format Gemini (texte + images) — partagé par Gemini direct et BOUA Cloud */
     /** 📄 PDF d'origine envoyés à Claude (il lit aussi les tableaux, images et pages scannées) */
     function pdfsForClaude(chatMessages, engine) {
-      if (!engine || engine === 'auto' || /^deepseek/.test(engine)) return undefined; // DeepSeek ne lit pas les PDF : il reçoit le texte
+      if (/^deepseek/.test(engine || '')) return undefined; // DeepSeek ne lit pas les PDF : il reçoit le texte
       const last = [...chatMessages].reverse().find((m) => m.role === 'user');
       const list = (last?.attachments || []).filter((a) => a.pdfB64).map((a) => ({ name: a.name, data: a.pdfB64 }));
       return list.length ? list : undefined;
@@ -10224,7 +10224,11 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       // Recherche Web toggle
       (() => {
         const qe = document.getElementById('quick-engine');
-        try { const saved = localStorage.getItem('boua-cloud-engine'); if (CLOUD_ENGINE_IDS.includes(saved)) state.cloudEngine = saved; } catch (e) {}
+        try {
+          // Une seule fois : tout le monde passe sur Auto (Claude Haiku) ; ensuite, votre choix est gardé
+          if (!localStorage.getItem('boua-auto-haiku')) { localStorage.setItem('boua-auto-haiku', '1'); localStorage.setItem('boua-cloud-engine', 'auto'); }
+          const saved = localStorage.getItem('boua-cloud-engine'); if (CLOUD_ENGINE_IDS.includes(saved)) state.cloudEngine = saved;
+        } catch (e) {}
         if (qe) {
           qe.value = state.cloudEngine || 'auto';
           qe.addEventListener('change', () => {
@@ -10235,7 +10239,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
             updateEngineBadgesUI();
             const ALL4 = 'réflexion, recherche web, calculs, lecture des PDF';
             const FEATS = { gemini: 'réflexion, recherche Google, calculs, lecture des PDF', 'gemini-pro': 'réflexion, recherche Google, calculs, lecture des PDF', claude: ALL4, opus: ALL4, haiku: 'recherche web, calculs, lecture des PDF', openai: ALL4, 'openai-pro': ALL4, 'openai-mini': ALL4, deepseek: 'réflexion approfondie', 'deepseek-flash': 'réponses rapides' };
-            showToast(qe.value === 'auto' ? '🔀 Choix automatique : Gemini, puis les autres IA en secours' : `${qe.options[qe.selectedIndex].text} répondra avec toutes ses fonctions : ${FEATS[qe.value] || ''}`, 'success');
+            showToast(qe.value === 'auto' ? '⚡ Choix automatique : Claude Haiku, puis Gemini et les autres IA en secours' : `${qe.options[qe.selectedIndex].text} répondra avec toutes ses fonctions : ${FEATS[qe.value] || ''}`, 'success');
           });
         }
       })();
