@@ -3976,7 +3976,7 @@ Règles : « heading » (3 à 6 mots) et « subtitle » (une phrase de 12 mots m
       };
 
       const modeRules = {
-        assistant: `Si l'utilisateur te demande de créer un site web ou une application, génère l'intégralité des fichiers prêts à déployer en encadrant chaque fichier avec <file path="nom_fichier.ext">...</file> (index.html, style.css, app.js, manifest.json, vercel.json, firebase.json, capacitor.config.json, package.json, README.md).`,
+        assistant: `Si l'utilisateur te demande de créer un site web ou une application, génère l'intégralité des fichiers prêts à déployer en encadrant chaque fichier avec <file path="nom_fichier.ext">...</file> (index.html, style.css, app.js, manifest.json, vercel.json, firebase.json, capacitor.config.json, package.json, README.md). Si l'utilisateur demande un tableau à télécharger et que tu ne peux pas créer un vrai fichier .xlsx, donne UN SEUL fichier <file path="nom.csv">...</file> (séparateur point-virgule) : BOUA AI affiche un bouton de téléchargement, ne demande donc jamais de copier-coller.`,
         builder: `Tu es BOUA AI Créateur Web & Android d'élite. Tu génères des sites web et applications Android complets, fonctionnels, modernes et 100% prêts à déployer sans aucun placeholder.
 Encadre OBLIGATOIREMENT chaque fichier avec la balise exacte :
 <file path="chemin/fichier.ext">
@@ -4468,8 +4468,12 @@ contenu complet du document
     // Après un clic sur le lien reçu par e-mail : relit le compte pour que le serveur voie l’adresse vérifiée.
     async function refreshVerifiedAccount() {
       const u = cloud.user;
-      if (!u || u.isAnonymous || u.emailVerified !== false || !u.reload) return;
-      try { await u.reload(); if (u.emailVerified) await u.getIdToken(true); } catch (e) { /* hors ligne : on garde l’état connu */ }
+      if (!u || u.isAnonymous || !u.getIdTokenResult) return;
+      try {
+        if (u.emailVerified === false) await u.reload();
+        // Le jeton gardé en mémoire peut dater d’avant la vérification (il dure 1 h) : on le renouvelle.
+        if (u.emailVerified && (await u.getIdTokenResult()).claims.email_verified !== true) await u.getIdToken(true);
+      } catch (e) { /* hors ligne : on garde l’état connu */ }
     }
     async function loadEngineSettings(testEngine) {
       const list = document.getElementById('es-list');
@@ -6344,6 +6348,10 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
       if (!files?.length) return '';
       return `<div class="mt-3 flex flex-col gap-2">${files.map((f) => `<button type="button" data-dl-token="${escapeHtml(f.token)}" data-dl-name="${escapeHtml(f.name)}" data-dl-mime="${escapeHtml(f.mime)}" class="w-full sm:w-auto sm:self-start flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold text-start"><span>${dlFileIcon(f.name)}</span><span class="min-w-0 break-all">${escapeHtml(f.name)}</span><span class="ms-auto shrink-0 text-xs font-normal opacity-90">${dlFileSize(f.size)} · Télécharger ⬇</span></button>`).join('')}</div>`;
     }
+    function docFilesHtml(files, idx) {
+      if (!files?.length) return '';
+      return `<div class="mt-3 flex flex-col gap-2">${files.map((f, i) => `<button type="button" data-doc-file="${idx}:${i}" class="w-full sm:w-auto sm:self-start flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold text-start"><span>${dlFileIcon(f.name)}</span><span class="min-w-0 break-all">${escapeHtml(f.name)}</span><span class="ms-auto shrink-0 text-xs font-normal opacity-90">Télécharger ⬇</span></button>`).join('')}</div>`;
+    }
     document.addEventListener('click', async (e) => {
       const b = e.target.closest && e.target.closest('[data-dl-token]');
       if (!b || b.disabled) return;
@@ -6718,10 +6726,13 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
         }
       }
 
-      const deployReadyFiles = files.length > 0 ? ensureDeployReadyProject(files) : [];
+      // Tableaux et textes seuls (CSV, TXT…) : ce n’est pas un site, on propose un simple téléchargement
+      const onlyDocs = files.length > 0 && files.every((f) => /\.(csv|tsv|txt|md|ics|vcf)$/i.test(f.path));
+      const docFiles = onlyDocs ? files.slice(0, 6).map((f) => ({ name: f.path.split(/[\\/]/).pop().replace(/[<>:"|?*\x00-\x1f]/g, '').slice(0, 100) || 'fichier.txt', content: f.content })) : [];
+      const deployReadyFiles = files.length > 0 && !onlyDocs ? ensureDeployReadyProject(files) : [];
       const displayMd = text.replace(fRegex, (_, p) => `\n> 📄 \`${p}\`\n`).replace(/<file\s+path\s*=\s*["']([^"']+)["'][^>]*>[\s\S]+$/i, (_, p) => `\n> 📄 \`${p}\` (réponse coupée : fichier peut-être incomplet)\n`);
 
-      return { thinking, displayMd, files: deployReadyFiles, doc, videoSb, graphExpr, suggestions };
+      return { thinking, displayMd, files: deployReadyFiles, docFiles, doc, videoSb, graphExpr, suggestions };
     }
 
     function buildPreviewSrcDoc(files) {
@@ -8534,6 +8545,7 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
                 ${m.agency ? agencyHtml(m, idx) : filesBtnHtml}
                 ${m.agency ? `<div id="msg-body-${idx}" hidden></div>` : `<div id="msg-body-${idx}" class="markdown-body text-sm break-words">${renderMarkdown(parsed.displayMd)}</div>`}
                 ${dlFilesHtml(m.dlFiles)}
+                ${m.agency ? '' : docFilesHtml(parsed.docFiles, idx)}
                 ${
                   m.needsLogin && !cloud.user
                     ? `<button type="button" data-open-account class="mt-3 w-full sm:w-auto px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-semibold">🔐 ${escapeHtml((I18N[state.lang] || I18N.fr).loginCta || 'Se connecter gratuitement')}</button>`
@@ -8660,6 +8672,18 @@ Réponds UNIQUEMENT avec ce JSON entre balises, sans autre texte :
             state.studioTab = 'preview';
             renderStudio();
           }
+        });
+      });
+
+      container.querySelectorAll('[data-doc-file]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const [mi, fi] = b.getAttribute('data-doc-file').split(':').map(Number);
+          const f = parseAiReply(chat.messages[mi]?.content || '').docFiles[fi];
+          if (!f) return;
+          // Marque UTF-8 en tête : sans elle, Excel affiche mal les accents d’un CSV
+          const bom = /\.(csv|tsv)$/i.test(f.name) && !f.content.startsWith('\ufeff') ? '\ufeff' : '';
+          saveBlobFile(new Blob([bom + f.content], { type: 'text/plain;charset=utf-8' }), f.name);
+          showToast('📎 Fichier téléchargé', 'success');
         });
       });
 
